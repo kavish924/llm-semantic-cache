@@ -1,0 +1,25 @@
+{
+  "total_requests": 1,
+  "hits": 0,
+  "misses": 1,
+  "errors": 0,
+  "overall_hit_rate_pct": 0.0,
+  "latency": {
+    "hit_p50": null,
+    "hit_p95": null,
+    "hit_p99": null,
+    "miss_p50": 38.8041,
+    "miss_p95": 38.8041,
+    "miss_p99": 38.8041
+  },
+  "avg_hit_latency_seconds": 0,
+  "avg_miss_latency_seconds": 38.8041,
+  "estimated_total_time_saved_seconds": 0,
+  "hit_rate_convergence": [
+    {
+      "window_start": 0,
+      "window_end": 1,
+      "hit_rate_pct": 0.0
+    }
+  ]
+}

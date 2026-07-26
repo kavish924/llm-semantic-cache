@@ -1,0 +1,38 @@
+
+version: '0.1.0'
+
+index:
+  name: llm_cache_idx
+  prefix: cache
+  storage_type: hash
+
+fields:
+  - name: namespace          # system_prompt + model + params hash (Phase 1.4)
+    type: tag
+  - name: prompt_text        # original prompt, kept for debugging (Phase 1.3)
+    type: text
+  - name: response_text
+    type: text
+  - name: model
+    type: tag
+  - name: ttl_tier           # "long" | "short" | "none" (Phase 3.1)
+    type: tag
+  - name: created_at
+    type: numeric
+  - name: expires_at
+    type: numeric
+  - name: hit_count
+    type: numeric
+  - name: prompt_tokens
+    type: numeric
+  - name: completion_tokens
+    type: numeric
+  - name: finish_reason
+    type: tag
+  - name: embedding
+    type: vector
+    attrs:
+      algorithm: hnsw
+      dims: 768
+      distance_metric: cosine
+      datatype: float32

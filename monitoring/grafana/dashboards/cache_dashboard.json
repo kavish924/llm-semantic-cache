@@ -1,0 +1,144 @@
+{
+  "title": "LLM Semantic Cache — Overview",
+  "uid": "llm-semantic-cache",
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5s",
+  "time": { "from": "now-1h", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Real-Time Hit Rate",
+      "type": "gauge",
+      "gridPos": { "h": 8, "w": 6, "x": 0, "y": 0 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "max": 100,
+          "thresholds": {
+            "steps": [
+              { "color": "red", "value": 0 },
+              { "color": "yellow", "value": 30 },
+              { "color": "green", "value": 60 }
+            ]
+          }
+        }
+      },
+      "targets": [
+        {
+          "expr": "100 * sum(rate(cache_hits_total[5m])) / sum(rate(cache_requests_total[5m]))",
+          "legendFormat": "hit rate"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Cumulative Estimated Time Saved (the money shot)",
+      "type": "stat",
+      "gridPos": { "h": 8, "w": 6, "x": 6, "y": 0 },
+      "fieldConfig": {
+        "defaults": { "unit": "s" }
+      },
+      "targets": [
+        {
+          "expr": "sum(cache_estimated_time_saved_seconds_total)",
+          "legendFormat": "total seconds saved"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Cache Capacity Utilization",
+      "type": "stat",
+      "gridPos": { "h": 8, "w": 6, "x": 12, "y": 0 },
+      "targets": [
+        { "expr": "cache_size_entries", "legendFormat": "entries" }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Evictions / Invalidations",
+      "type": "stat",
+      "gridPos": { "h": 8, "w": 6, "x": 18, "y": 0 },
+      "targets": [
+        { "expr": "sum(cache_evictions_total)", "legendFormat": "total evictions" }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Latency Comparison — Cached vs Uncached (P50/P95/P99)",
+      "type": "timeseries",
+      "gridPos": { "h": 9, "w": 12, "x": 0, "y": 8 },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.50, sum(rate(cache_hit_latency_seconds_bucket[5m])) by (le))",
+          "legendFormat": "hit P50"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(cache_hit_latency_seconds_bucket[5m])) by (le))",
+          "legendFormat": "hit P95"
+        },
+        {
+          "expr": "histogram_quantile(0.99, sum(rate(cache_hit_latency_seconds_bucket[5m])) by (le))",
+          "legendFormat": "hit P99"
+        },
+        {
+          "expr": "histogram_quantile(0.50, sum(rate(cache_miss_latency_seconds_bucket[5m])) by (le))",
+          "legendFormat": "miss P50"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(cache_miss_latency_seconds_bucket[5m])) by (le))",
+          "legendFormat": "miss P95"
+        },
+        {
+          "expr": "histogram_quantile(0.99, sum(rate(cache_miss_latency_seconds_bucket[5m])) by (le))",
+          "legendFormat": "miss P99"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "s" } }
+    },
+    {
+      "id": 6,
+      "title": "Similarity Threshold Effect on Hit Rate (past 7 days)",
+      "type": "timeseries",
+      "gridPos": { "h": 9, "w": 12, "x": 12, "y": 8 },
+      "timeFrom": "7d",
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.50, sum(rate(cache_similarity_score_bucket{outcome=\"hit\"}[1h])) by (le))",
+          "legendFormat": "median hit similarity"
+        },
+        {
+          "expr": "100 * sum(rate(cache_hits_total[1h])) / sum(rate(cache_requests_total[1h]))",
+          "legendFormat": "hit rate %"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "Hit Rate by Model",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 17 },
+      "targets": [
+        {
+          "expr": "100 * sum(rate(cache_hits_total[5m])) by (model) / sum(rate(cache_requests_total[5m])) by (model)",
+          "legendFormat": "{{model}}"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "title": "Similarity Score Distribution (Hits vs Near-Misses)",
+      "type": "histogram",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 17 },
+      "targets": [
+        {
+          "expr": "sum(rate(cache_similarity_score_bucket[15m])) by (le, outcome)",
+          "legendFormat": "{{outcome}}"
+        }
+      ]
+    }
+  ]
+}
