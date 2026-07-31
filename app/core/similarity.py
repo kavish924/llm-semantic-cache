@@ -32,7 +32,7 @@ class SimilarityEngine:
     def __init__(self):
         self.index = SearchIndex.from_yaml(str(SCHEMA_PATH))
         self.index.connect(settings.redis_url)
-        self.index.create(overwrite=False)  # no-op if index already exists
+        self.index.create(overwrite=True)  # no-op if index already exists
 
     def _vector_bytes(self, vector: np.ndarray) -> bytes:
         return vector.astype(np.float32).tobytes()
