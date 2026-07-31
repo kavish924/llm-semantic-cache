@@ -1,9 +1,3 @@
-"""
-Phase 5.2 — Generate a realistic mix of unique and repeated/paraphrased
-queries to simulate real usage patterns, rather than just hammering the
-same exact string (which would trivially hit an exact-match cache and
-prove nothing about *semantic* matching).
-"""
 import json
 import random
 

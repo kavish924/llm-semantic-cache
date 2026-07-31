@@ -1,14 +1,4 @@
-"""
-Phase 4.1 — Cache Statistics API
 
-Provides runtime statistics about the semantic cache and updates
-Prometheus gauges.
-
-Used by:
-    - Grafana Dashboard
-    - Capacity Monitoring
-    - Cache Health Checks
-"""
 
 from fastapi import APIRouter
 import redis
@@ -32,14 +22,6 @@ client = redis.Redis.from_url(
 
 @router.get("/stats")
 async def cache_stats():
-    """
-    Return live Redis cache statistics.
-    """
-
-    # --------------------------------------------------
-    # Count cache entries
-    # --------------------------------------------------
-
     cache_keys = list(
         client.scan_iter(match="cache:*")
     )
@@ -48,9 +30,7 @@ async def cache_stats():
 
     CACHE_SIZE.set(cache_entries)
 
-    # --------------------------------------------------
-    # Redis memory usage
-    # --------------------------------------------------
+
 
     info = client.info("memory")
 
@@ -61,15 +41,10 @@ async def cache_stats():
 
     CACHE_MEMORY_BYTES.set(memory_used)
 
-    # --------------------------------------------------
-    # Redis server information
-    # --------------------------------------------------
+
 
     server = client.info("server")
 
-    # --------------------------------------------------
-    # Keyspace information
-    # --------------------------------------------------
 
     keyspace = client.info("keyspace")
 

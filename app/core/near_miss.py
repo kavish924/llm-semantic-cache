@@ -1,12 +1,4 @@
-"""
-Phase 4.3 — Near-miss analyzer.
 
-Queries that fell just below the similarity threshold are potential
-cache hits if the threshold were slightly lower. We log these to a
-capped Redis list so they can be inspected later to tune the threshold
-and spot query-normalization opportunities (e.g. stripping filler
-words like "please", "can you", "I want to know" before embedding).
-"""
 import json
 import time
 

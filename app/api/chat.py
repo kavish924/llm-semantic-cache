@@ -1,17 +1,4 @@
-# cspell:ignore ollama
-"""
-The core proxy route. Mirrors Ollama's native /api/chat contract so
-any application pointed at this proxy instead of Ollama directly works
-with zero code changes.
 
-Flow:
-1. Build namespace
-2. Select adaptive threshold
-3. Embed prompt
-4. Semantic cache lookup
-5. HIT  -> return cached response
-6. MISS -> stream or call Ollama, cache response
-"""
 
 import time
 from datetime import datetime, timezone

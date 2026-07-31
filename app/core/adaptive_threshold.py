@@ -1,27 +1,4 @@
-"""
-Phase 3.4 — Adaptive Similarity Threshold
 
-Instead of using one fixed similarity threshold for every request,
-select an appropriate threshold based on the prompt.
-
-Examples
-
-"What is Python?"
-        ↓
-0.95
-
-"Weather today"
-        ↓
-0.99
-
-"Write a poem"
-        ↓
-Skip cache
-
-"Fix this Java exception"
-        ↓
-0.90
-"""
 
 import re
 
@@ -83,36 +60,23 @@ class AdaptiveThreshold:
 
         prompt = prompt.lower()
 
-        # ------------------------------------
-        # Creative generation
-        # ------------------------------------
+
 
         if self._match(prompt, self.CREATIVE_PATTERNS):
             return None
 
-        # ------------------------------------
-        # Time-sensitive
-        # ------------------------------------
+
 
         if self._match(prompt, self.TIME_PATTERNS):
             return 0.99
 
-        # ------------------------------------
-        # Programming
-        # ------------------------------------
 
         if self._match(prompt, self.CODE_PATTERNS):
             return 0.90
 
-        # ------------------------------------
-        # Default knowledge
-        # ------------------------------------
 
         return self.default
 
-    # ------------------------------------
-    # Future learning hook
-    # ------------------------------------
 
     def learn_from_feedback(
         self,

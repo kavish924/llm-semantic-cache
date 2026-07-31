@@ -5,8 +5,8 @@
 set -e
 
 OLLAMA_CONTAINER="llm-cache-ollama"
-CHAT_MODEL="${OLLAMA_CHAT_MODEL:-llama3.1:8b}"
-EMBED_MODEL="${OLLAMA_EMBED_MODEL:-nomic-embed-text}"
+CHAT_MODEL="${OLLAMA_CHAT_MODEL:-gemini-embedding-001}"
+EMBED_MODEL="${OLLAMA_EMBED_MODEL:-gemini-3.6-flash}"
 
 echo "Pulling chat model: ${CHAT_MODEL}"
 docker exec "${OLLAMA_CONTAINER}" ollama pull "${CHAT_MODEL}"

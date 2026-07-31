@@ -1,13 +1,4 @@
-"""
-Phase 1.2 — Build the similarity lookup.
-Phase 1.3 — Implement cache storage.
 
-On every request: embed the prompt, query RedisVL for the nearest
-neighbor *within the same namespace* (Phase 1.4 scoping). If cosine
-similarity clears the threshold, it's a hit -> return the stored
-response. Otherwise it's a miss -> caller forwards to Ollama and then
-calls `store()` to write the new entry.
-"""
 import time
 from pathlib import Path
 from typing import Optional

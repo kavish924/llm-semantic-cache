@@ -10,13 +10,10 @@ import httpx
 from generate_queries import generate_queries
 
 
-# ==========================================================
-# Configuration
-# ==========================================================
 
 PROXY_URL = "http://localhost:8001/api/chat"
 
-# Backend provider (not actual Gemini model name)
+
 MODEL = "gemini"
 
 TOTAL_REQUESTS = 100
@@ -27,9 +24,6 @@ REQUEST_TIMEOUT = 120.0
 
 RESULTS_DIR = Path(__file__).parent / "results"
 
-# ==========================================================
-# Send Request
-# ==========================================================
 
 
 async def send_query(client: httpx.AsyncClient, query: str, index: int):
@@ -118,9 +112,7 @@ async def send_query(client: httpx.AsyncClient, query: str, index: int):
         }
 
 
-# ==========================================================
-# Load Test
-# ==========================================================
+
 
 
 async def run_load_test(queries):
@@ -149,12 +141,6 @@ async def run_load_test(queries):
                 print(f"...{len(results)}/{len(tasks)} completed")
 
         return results
-
-
-# ==========================================================
-# Summary
-# ==========================================================
-
 
 def percentile(values, pct):
 
@@ -230,12 +216,6 @@ def summarize(results):
     }
 
     return summary
-
-
-# ==========================================================
-# Main
-# ==========================================================
-
 
 def main():
 

@@ -1,24 +1,6 @@
-"""
-Phase 4.1 — Prometheus Metrics
-
-Metrics exported by the semantic cache proxy.
-
-Categories
-----------
-Requests
-Latency
-Similarity
-Cache Capacity
-Adaptive Threshold
-Streaming
-Estimated Compute Savings
-"""
-
 from prometheus_client import Counter, Gauge, Histogram
 
-# ==========================================================
-# REQUEST METRICS
-# ==========================================================
+
 
 CACHE_REQUESTS_TOTAL = Counter(
     "cache_requests_total",
@@ -48,9 +30,6 @@ CACHE_STORES_TOTAL = Counter(
     "Total responses stored in cache",
 )
 
-# ==========================================================
-# LATENCY
-# ==========================================================
 
 LATENCY_HIT_SECONDS = Histogram(
     "cache_hit_latency_seconds",
@@ -98,9 +77,7 @@ ESTIMATED_TIME_SAVED_SECONDS = Counter(
     ["model"],
 )
 
-# ==========================================================
-# SIMILARITY
-# ==========================================================
+
 
 SIMILARITY_SCORE = Histogram(
     "cache_similarity_score",
@@ -126,9 +103,7 @@ NEAR_MISS_TOTAL = Counter(
     "Queries that nearly became cache hits",
 )
 
-# ==========================================================
-# CACHE CAPACITY
-# ==========================================================
+
 
 CACHE_SIZE = Gauge(
     "cache_size_entries",
@@ -145,10 +120,6 @@ CACHE_EVICTIONS_TOTAL = Counter(
     "Total cache invalidations",
 )
 
-# ==========================================================
-# ADAPTIVE THRESHOLD
-# ==========================================================
-
 THRESHOLD_SELECTED = Counter(
     "cache_threshold_selected_total",
     "Threshold selected by adaptive threshold engine",
@@ -160,9 +131,7 @@ CACHE_BYPASS_TOTAL = Counter(
     "Requests that skipped semantic cache",
 )
 
-# ==========================================================
-# STREAMING
-# ==========================================================
+
 
 STREAM_REQUESTS_TOTAL = Counter(
     "cache_stream_requests_total",

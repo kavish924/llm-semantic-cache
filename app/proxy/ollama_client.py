@@ -1,7 +1,4 @@
-"""
-Phase 2.1 — Mirror the Ollama API contract.
-Phase 2.2 — Provider routing (Gemini).
-"""
+
 
 import asyncio
 import traceback
@@ -19,10 +16,6 @@ except ImportError:  # pragma: no cover
 
 
 class GeminiClient:
-    """
-    Gemini implementation that mimics the Ollama client interface
-    so the rest of the semantic cache project does not change.
-    """
 
     def __init__(self):
         if genai is None:

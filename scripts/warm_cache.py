@@ -1,15 +1,9 @@
-"""
-Phase 6.1 — Optional cache warmer for demo recording.
 
-Sends one canonical query for each demo topic so the "semantically
-similar query also hitting the cache" beat in the recording has
-something real to hit, rather than cold-starting on camera.
-"""
 import asyncio
 import httpx
 
 PROXY_URL = "http://localhost:8000/api/chat"
-MODEL = "llama3.1:8b"
+MODEL = "gemini-3.6-flash"
 
 DEMO_SEED_QUERIES = [
     "What is Python?",

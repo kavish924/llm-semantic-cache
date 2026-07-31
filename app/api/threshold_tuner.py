@@ -1,32 +1,4 @@
-"""
-Phase 3.3 — Similarity Threshold Tuner
 
-Replays historical semantic cache lookups against different similarity
-thresholds to understand the cache hit-rate tradeoff.
-
-Example:
-
-    Threshold 0.85 -> 81% hit rate
-    Threshold 0.90 -> 72% hit rate
-    Threshold 0.95 -> 53% hit rate
-
-This converts the similarity threshold from a hardcoded value into a
-data-backed engineering decision.
-
-NOTE
-----
-This endpoint only measures cache hit rate.
-
-It does NOT determine whether a cached answer was actually correct.
-Accuracy-at-threshold requires either:
-
-    • Human review
-    • LLM evaluation
-    • User feedback
-
-The near-miss analyzer and adaptive threshold learner can later use
-that feedback to optimize threshold selection.
-"""
 
 from fastapi import APIRouter
 
@@ -52,9 +24,6 @@ async def threshold_test(request: ThresholdTestRequest):
             "results": [],
         }
 
-    # -------------------------------------------------------
-    # Validate thresholds
-    # -------------------------------------------------------
 
     thresholds = sorted(
         {
@@ -69,10 +38,6 @@ async def threshold_test(request: ThresholdTestRequest):
             "message": "Thresholds must be between 0.0 and 1.0",
             "results": [],
         }
-
-    # -------------------------------------------------------
-    # Extract similarities
-    # -------------------------------------------------------
 
     similarities = [
         entry["best_similarity"]
@@ -102,9 +67,6 @@ async def threshold_test(request: ThresholdTestRequest):
         if "timestamp" in entry
     ]
 
-    # -------------------------------------------------------
-    # Evaluate thresholds
-    # -------------------------------------------------------
 
     results = []
 
@@ -136,15 +98,11 @@ async def threshold_test(request: ThresholdTestRequest):
             }
         )
 
-        # Highest hit rate wins.
-        # (Later versions can optimize for precision too.)
+        
         if hit_rate > best_hit_rate:
             best_hit_rate = hit_rate
             best_threshold = threshold
 
-    # -------------------------------------------------------
-    # Final response
-    # -------------------------------------------------------
 
     return {
         "summary": {

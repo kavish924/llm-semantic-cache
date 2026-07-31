@@ -1,14 +1,4 @@
-"""
-Phase 3.3 — Historical query log.
 
-Stores a lightweight history of semantic lookup decisions.
-
-Used by:
-- Threshold tuner
-- Cache analytics
-- Hit-rate evaluation
-- Future adaptive threshold learning
-"""
 
 import json
 import time

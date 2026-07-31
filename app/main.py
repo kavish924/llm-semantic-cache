@@ -1,16 +1,4 @@
-"""
-Application entry point.
 
-Routes
-------
-/api/chat                     -> Semantic cache proxy
-/api/cache/invalidate         -> Manual cache invalidation
-/api/cache/near-misses        -> Near-miss analyzer
-/api/cache/stats              -> Cache statistics
-/api/cache/threshold-test     -> Threshold tuner
-/metrics                      -> Prometheus metrics
-/health                       -> Health check
-"""
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -32,9 +20,6 @@ app = FastAPI(
     version="2.0.0",
 )
 
-# ---------------------------------------------------------
-# CORS
-# ---------------------------------------------------------
 
 app.add_middleware(
     CORSMiddleware,
@@ -45,10 +30,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-# ---------------------------------------------------------
-# Routers
-# ---------------------------------------------------------
 
 app.include_router(
     chat.router,
@@ -70,10 +51,6 @@ app.include_router(
     tags=["Cache Stats"],
 )
 
-# ---------------------------------------------------------
-# Health Check
-# ---------------------------------------------------------
-
 @app.get("/health")
 async def health():
     return {
@@ -85,9 +62,7 @@ async def health():
         "similarity_threshold": settings.similarity_threshold,
     }
 
-# ---------------------------------------------------------
-# Prometheus Metrics
-# ---------------------------------------------------------
+
 
 @app.get("/metrics")
 async def metrics():

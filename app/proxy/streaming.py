@@ -1,12 +1,4 @@
-"""
-Phase 2.3 — Implement streaming support.
 
-Cache hits return instantly (handled directly in app/api/chat.py, no
-streaming needed). Cache misses stream from Ollama to the client while
-simultaneously buffering the full text — the buffer is only written to
-the cache once the stream finishes successfully. Partial/failed
-responses are never cached.
-"""
 
 import json
 import logging
@@ -34,18 +26,6 @@ async def stream_and_cache(
     use_cache: bool = True,
 
 ) -> AsyncIterator[bytes]:
-    """
-    Streams Ollama responses to the client while buffering the complete
-    assistant response.
-
-    Workflow:
-      1. Receive streamed chunks from Ollama.
-      2. Immediately forward each chunk to the client.
-      3. Buffer assistant text internally.
-      4. If the stream completes successfully, cache the full response.
-      5. If streaming fails, discard the buffer and do not cache.
-    """
-
     start = time.perf_counter()
 
     
@@ -60,26 +40,19 @@ async def stream_and_cache(
     try:
         async for chunk in ollama_client.chat_stream(request):
 
-            # -----------------------------
-            # Buffer assistant response
-            # -----------------------------
+
             content = chunk.get("message", {}).get("content")
 
             if content:
                 buffer_parts.append(content)
 
-            # -----------------------------
-            # Capture final metadata
-            # -----------------------------
+
             if chunk.get("done", False):
                 finish_reason = chunk.get("done_reason", "stop")
                 prompt_tokens = chunk.get("prompt_eval_count", 0)
                 completion_tokens = chunk.get("eval_count", 0)
                 success = True
 
-            # -----------------------------
-            # Immediately stream to client
-            # -----------------------------
             yield (json.dumps(chunk) + "\n").encode("utf-8")
 
     except Exception:
@@ -93,18 +66,12 @@ async def stream_and_cache(
         yield (json.dumps(error_chunk) + "\n").encode("utf-8")
         return
 
-    # --------------------------------------------------------
-    # Stream completed successfully
-    # --------------------------------------------------------
     full_response = "".join(buffer_parts).strip()
 
     if success and full_response:
 
         elapsed = time.perf_counter() - start
 
-        # -----------------------------
-        # Metrics
-        # -----------------------------
         LATENCY_MISS_SECONDS.labels(
             model=request.model
         ).observe(elapsed)
@@ -116,9 +83,6 @@ async def stream_and_cache(
         previous = gauge._value.get() or elapsed
         gauge.set(previous * 0.9 + elapsed * 0.1)
 
-        # -----------------------------
-        # TTL Classification
-        # -----------------------------
         if use_cache:
 
             ttl_tier, ttl_seconds = classify_ttl(

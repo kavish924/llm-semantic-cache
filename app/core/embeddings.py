@@ -1,10 +1,4 @@
-"""
-Embedding client using Google's Gemini Embedding API.
 
-Replaces the previous Ollama-based implementation while keeping the
-same interface so the rest of the semantic cache project does not
-need to change.
-"""
 
 import asyncio
 

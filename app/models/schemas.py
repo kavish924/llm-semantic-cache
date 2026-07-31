@@ -1,20 +1,10 @@
-"""
-Request/response models.
 
-The request model mirrors Ollama's /api/chat contract so existing
-Ollama-compatible applications can use this proxy without changes.
-
-The response model includes additional semantic cache metadata.
-"""
 
 from typing import List, Literal, Optional
 
 from pydantic import BaseModel, Field
 
 
-# ==========================================================
-# Chat Request Models
-# ==========================================================
 
 class ChatMessage(BaseModel):
     role: Literal["system", "user", "assistant"]
@@ -39,9 +29,6 @@ class ChatRequest(BaseModel):
     options: ChatOptions = Field(default_factory=ChatOptions)
 
 
-# ==========================================================
-# Chat Response Models
-# ==========================================================
 
 class ChatResponseMessage(BaseModel):
     role: Literal["assistant"]
@@ -73,9 +60,7 @@ class ChatResponse(BaseModel):
     similarity_score: Optional[float] = None
 
 
-# ==========================================================
-# Cache Invalidation
-# ==========================================================
+
 
 class InvalidationRequest(BaseModel):
     prefix: Optional[str] = None
@@ -84,9 +69,6 @@ class InvalidationRequest(BaseModel):
     model: Optional[str] = None
 
 
-# ==========================================================
-# Threshold Evaluation
-# ==========================================================
 
 class ThresholdTestRequest(BaseModel):
     thresholds: List[float] = Field(

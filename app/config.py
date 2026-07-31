@@ -1,7 +1,4 @@
-"""
-Central configuration for the semantic cache proxy.
-All values are overridable via environment variables / .env file.
-"""
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
