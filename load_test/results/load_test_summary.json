@@ -1,25 +1,17 @@
 {
-  "total_requests": 1,
-  "hits": 0,
+  "total_requests": 100,
+  "hits": 47,
   "misses": 1,
-  "errors": 0,
-  "overall_hit_rate_pct": 0.0,
+  "errors": 52,
+  "overall_hit_rate_pct": 47.0,
   "latency": {
-    "hit_p50": null,
-    "hit_p95": null,
-    "hit_p99": null,
-    "miss_p50": 38.8041,
-    "miss_p95": 38.8041,
-    "miss_p99": 38.8041
+    "hit_p50": 0.142,
+    "hit_p95": 0.8145,
+    "hit_p99": 0.9175,
+    "miss_p50": 11.2059,
+    "miss_p95": 11.2059,
+    "miss_p99": 11.2059
   },
-  "avg_hit_latency_seconds": 0,
-  "avg_miss_latency_seconds": 38.8041,
-  "estimated_total_time_saved_seconds": 0,
-  "hit_rate_convergence": [
-    {
-      "window_start": 0,
-      "window_end": 1,
-      "hit_rate_pct": 0.0
-    }
-  ]
+  "avg_hit_latency_seconds": 0.2077,
+  "avg_miss_latency_seconds": 11.2059
 }

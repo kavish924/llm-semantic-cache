@@ -13,23 +13,25 @@ Routes
 """
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
-from fastapi.middleware.cors import CORSMiddleware
+
 from app.api import cache_admin
+from app.api import cache_stats
 from app.api import chat
 from app.api import threshold_tuner
-from app.api import cache_stats
 from app.config import settings
 
 app = FastAPI(
     title="LLM Semantic Cache Proxy",
     description=(
-        "Drop-in Ollama proxy that caches semantically similar requests. "
-        "Point your application's base URL here instead of Ollama."
+        "Semantic cache proxy for LLM applications using "
+        "Gemini Embeddings, Redis Vector Search, and Gemini Generation."
     ),
-    version="1.0.0",
+    version="2.0.0",
 )
+
 # ---------------------------------------------------------
 # CORS
 # ---------------------------------------------------------
@@ -43,6 +45,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
 # ---------------------------------------------------------
 # Routers
 # ---------------------------------------------------------
@@ -61,6 +64,7 @@ app.include_router(
     threshold_tuner.router,
     tags=["Threshold Tuner"],
 )
+
 app.include_router(
     cache_stats.router,
     tags=["Cache Stats"],
@@ -74,10 +78,11 @@ app.include_router(
 async def health():
     return {
         "status": "ok",
-        "provider": "Gemini",
-        "gemini_model": settings.gemini_model,
-        "ollama_host": settings.ollama_host,
-        "embedding_model": settings.ollama_embed_model,
+        "provider": "Google Gemini",
+        "generation_model": settings.gemini_model,
+        "embedding_model": settings.embedding_model,
+        "redis_url": settings.redis_url,
+        "similarity_threshold": settings.similarity_threshold,
     }
 
 # ---------------------------------------------------------

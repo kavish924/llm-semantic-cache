@@ -1,22 +1,44 @@
-import httpx
+"""
+Embedding client using Google's Gemini Embedding API.
+
+Replaces the previous Ollama-based implementation while keeping the
+same interface so the rest of the semantic cache project does not
+need to change.
+"""
+
+import asyncio
+
 import numpy as np
 from tenacity import retry, stop_after_attempt, wait_exponential
 
 from app.config import settings
 
+try:
+    from google import genai
+    from google.genai.errors import ClientError
+except ImportError:  # pragma: no cover
+    genai = None
+    ClientError = Exception
+
 
 class EmbeddingClient:
-    def __init__(self, host=None, model=None):
-        self.host = (host or settings.ollama_host).rstrip("/")
-        self.model = model or settings.ollama_embed_model
+    def __init__(self):
 
-        self.client = httpx.AsyncClient(
-            timeout=30.0,
-            limits=httpx.Limits(
-                max_connections=20,
-                max_keepalive_connections=10,
-            ),
+        if genai is None:
+            raise ImportError(
+                "google-genai package is required."
+            )
+
+        self.client = genai.Client(
+            api_key=settings.gemini_api_key
         )
+
+        self.model = settings.embedding_model
+
+        print("=" * 60)
+        print("Gemini Embedding Client Initialized")
+        print(f"Embedding Model : {self.model}")
+        print("=" * 60)
 
     @retry(
         stop=stop_after_attempt(3),
@@ -27,48 +49,44 @@ class EmbeddingClient:
         if not text.strip():
             raise ValueError("Cannot embed an empty string.")
 
-        response = await self.client.post(
-            f"{self.host}/api/embed",
-            json={
+        try:
+
+            response = await asyncio.to_thread(
+                self.client.models.embed_content,
+                model=self.model,
+                contents=text,
+            )
+
+        except ClientError as e:
+            print("\n" + "=" * 60)
+            print("GEMINI EMBEDDING ERROR")
+            print("=" * 60)
+            print(e)
+            print("=" * 60)
+            raise
+
+        except Exception as e:
+            print("\n" + "=" * 60)
+            print("UNEXPECTED EMBEDDING ERROR")
+            print("=" * 60)
+            print(e)
+            print("=" * 60)
+            raise
+
+        vector = response.embeddings[0].values
+
+        print(
+            {
+                "provider": "Gemini",
                 "model": self.model,
-                "input": text,
-            },
+                "dimension": len(vector),
+            }
         )
-
-        if response.status_code == 404:
-            response = await self.client.post(
-                f"{self.host}/api/embeddings",
-                json={
-                    "model": self.model,
-                    "prompt": text,
-                },
-            )
-
-        response.raise_for_status()
-
-        data = response.json()
-
-        print({
-            "model": data.get("model"),
-            "load_duration": data.get("load_duration"),
-            "total_duration": data.get("total_duration"),
-        })
-
-        if "embeddings" in data:
-            vector = data["embeddings"][0]
-
-        elif "embedding" in data:
-            vector = data["embedding"]
-
-        else:
-            raise RuntimeError(
-                f"Unexpected embedding response:\n{data}"
-            )
 
         return np.asarray(vector, dtype=np.float32)
 
     async def embed_batch(self, texts: list[str]):
-        import asyncio
+
         return await asyncio.gather(
             *(self.embed(text) for text in texts)
         )

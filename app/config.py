@@ -9,8 +9,8 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     # --- Ollama ---
-    ollama_host:str = "http://ollama:11434"
-    ollama_embed_model: str = "nomic-embed-text"
+    gemini_api_key: str
+    embedding_model: str = "gemini-embedding-001"
 
     gemini_api_key: str
     gemini_model: str = "gemini-3.6-flash"
@@ -33,9 +33,6 @@ class Settings(BaseSettings):
     # --- Adaptive thresholds (Phase 3.4) ---
     classification_threshold: float = 0.90
     creative_threshold: float = 0.98
-    # OpenAI / Anthropic (future provider support)
-    openai_api_key: str | None = None
-    anthropic_api_key: str | None = None
     # ---------- TTL Configuration ----------
     long_ttl_seconds: int = 24 * 60 * 60      # 24 hours
     medium_ttl_seconds: int = 6 * 60 * 60     # 6 hours
