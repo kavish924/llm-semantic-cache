@@ -222,16 +222,8 @@ The backend exports metrics through `/metrics`. Metrics include:
 Prometheus metrics can be visualized through Grafana for monitoring cache effectiveness and latency.
 
 ### Load Testing
-The project contains a load-testing utility for measuring:
-
-- Cache hit rate
-- Cache miss rate
-- Errors
-- P50 latency
-- P95 latency
-- P99 latency
-- Average cache-hit latency
-- Average cache-miss latency
+A reproducible load test that starts from an empty cache and reports hits, misses, bypasses,
+errors by status, false hits on one-off questions, and p50/p95/p99 latency. See [Load Testing](#load-testing).
 
 ---
 
@@ -681,55 +673,49 @@ The project can visualize:
 
 ## Load Testing
 
-The load test sends repeated and unique queries to measure semantic-cache performance.
+The load test starts from an empty cache, sends a labelled mix of repeated questions
+(and paraphrases) and one-off questions, and reports each outcome separately.
 
 ```bash
-python load_test/run_load_test.py
+python load_test/run_load_test.py --requests 100 --concurrency 2 --rpm 30
 ```
 
-**Example metrics:**
+| Flag | Default | Meaning |
+|---|---|---|
+| `--url` | `http://localhost:8001` | Proxy base URL |
+| `--requests` | 100 | Number of requests |
+| `--repeat-ratio` | 0.6 | Share of requests drawn from repeated topics |
+| `--concurrency` | 2 | Requests in flight at once |
+| `--rpm` | 30 | Max requests started per minute (0 = no limit); keeps a free-tier key under its quota |
+| `--seed` | 42 | Makes the query mix reproducible |
+| `--keep-cache` | off | Skip clearing the cache before the run |
 
-```json
-{
-  "total_requests": 20,
-  "hits": 12,
-  "misses": 7,
-  "errors": 1,
-  "overall_hit_rate_pct": 60.0,
-  "latency": {
-    "hit_p50": 0.1612,
-    "hit_p95": 62.4238,
-    "miss_p50": 13.7399,
-    "miss_p95": 18.0527
-  },
-  "avg_hit_latency_seconds": 5.6737,
-  "avg_miss_latency_seconds": 12.6406
-}
-```
+It writes `load_test/results/load_test_raw.csv` (one row per request, with its kind and
+topic) and `load_test/results/load_test_summary.json`:
 
-**Another test produced:**
+- **hits / misses / bypasses / errors** — creative prompts bypass the cache and are counted on their own.
+- **errors_by_status** — e.g. `429` when the provider is still rate limiting after retries.
+- **hit_rate_pct** — hits over successful cacheable requests.
+- **repeat_hit_rate_pct** — of the repeat asks that *could* hit (every ask of a topic after the first), how many did.
+- **false_hits_on_unique_queries** — one-off questions answered from the cache, i.e. someone else's answer. This should be 0.
+- **latency_seconds** — p50 / p95 / p99 / mean for hits, misses and bypasses.
 
-```json
-{
-  "total_requests": 50,
-  "hits": 21,
-  "misses": 9,
-  "errors": 20,
-  "overall_hit_rate_pct": 42.0,
-  "latency": {
-    "hit_p50": 0.1117,
-    "hit_p95": 1.9928,
-    "hit_p99": 2.2449,
-    "miss_p50": 10.0245,
-    "miss_p95": 13.3208,
-    "miss_p99": 13.3208
-  },
-  "avg_hit_latency_seconds": 0.3193,
-  "avg_miss_latency_seconds": 8.9136
-}
-```
+### What changed (December 2026)
 
-> These are development/load-test observations rather than production benchmarks. API quota errors and outliers should be removed or separately analyzed before publishing final performance claims.
+An earlier run committed here reported 47 hits, 1 miss and 52 errors out of 100. Those numbers were
+not meaningful, and the results were removed. The causes, now fixed:
+
+1. **Every creative prompt returned 500.** The response schema did not allow `cache_status: "bypass"`.
+2. **Gemini rate limits (429) and overload errors (503) returned 500.** There were no retries. Generation and
+   embedding calls now retry transient errors with exponential backoff and a per-attempt timeout, and a final
+   failure returns a clear JSON error (`429`, `502`, `503` or `504`) and increments `cache_upstream_errors_total`.
+3. **"Unique" queries were not unique.** They were ten topics with `(variant N)` appended, which a semantic
+   cache correctly treats as the same question, so they hit and inflated the hit rate. They are now 50 distinct
+   questions, each asked at most once.
+4. **Results depended on what was already cached.** The test now clears the cache first.
+
+An offline check against a fake Gemini that failed 25% of generation calls with 429 finished 100 requests
+with **0 errors** (all retried). Real Gemini numbers will be added after a fresh run with an API key.
 
 ---
 
@@ -851,6 +837,11 @@ The embedding model and Redis HNSW index use different dimensions. Verify with `
 
 This means the configured Gemini API quota/rate limit has been exceeded. Cache hits avoid LLM generation requests, but cache misses still consume Gemini API quota.
 
+The proxy retries 429 and 5xx responses with exponential backoff (`LLM_MAX_ATTEMPTS` and
+`EMBEDDING_MAX_ATTEMPTS`, default 4). If every attempt fails, it returns HTTP 429 with
+`{"error": ..., "retryable": true}` and a `Retry-After` header. For load tests on a free-tier
+key, keep `--rpm` low.
+
 ---
 
 ## Security
@@ -880,7 +871,7 @@ Potential production improvements include:
 - Redis persistence/backup strategy
 - Cache quality evaluation
 - Semantic false-positive monitoring
-- Circuit breakers and provider retries
+- Circuit breakers
 - Kubernetes deployment
 - CI/CD with GitHub Actions
 - AWS deployment

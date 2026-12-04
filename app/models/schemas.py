@@ -55,7 +55,7 @@ class ChatResponse(BaseModel):
 
     eval_count: Optional[int] = None
 
-    cache_status: Literal["hit", "miss"] = "miss"
+    cache_status: Literal["hit", "miss", "bypass"] = "miss"
 
     similarity_score: Optional[float] = None
 

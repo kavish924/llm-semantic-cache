@@ -131,6 +131,12 @@ CACHE_BYPASS_TOTAL = Counter(
     "Requests that skipped semantic cache",
 )
 
+UPSTREAM_ERRORS_TOTAL = Counter(
+    "cache_upstream_errors_total",
+    "Requests that failed because the model provider failed after retries",
+    ["status"],
+)
+
 
 
 STREAM_REQUESTS_TOTAL = Counter(

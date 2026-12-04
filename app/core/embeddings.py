@@ -3,9 +3,8 @@
 import asyncio
 
 import numpy as np
-from tenacity import retry, stop_after_attempt, wait_exponential
-
 from app.config import settings
+from app.proxy.upstream import call_with_retry
 
 try:
     from google import genai
@@ -34,38 +33,21 @@ class EmbeddingClient:
         print(f"Embedding Model : {self.model}")
         print("=" * 60)
 
-    @retry(
-        stop=stop_after_attempt(3),
-        wait=wait_exponential(multiplier=0.5),
-    )
     async def embed(self, text: str) -> np.ndarray:
 
         if not text.strip():
             raise ValueError("Cannot embed an empty string.")
 
-        try:
-
-            response = await asyncio.to_thread(
+        response = await call_with_retry(
+            lambda: asyncio.to_thread(
                 self.client.models.embed_content,
                 model=self.model,
                 contents=text,
-            )
-
-        except ClientError as e:
-            print("\n" + "=" * 60)
-            print("GEMINI EMBEDDING ERROR")
-            print("=" * 60)
-            print(e)
-            print("=" * 60)
-            raise
-
-        except Exception as e:
-            print("\n" + "=" * 60)
-            print("UNEXPECTED EMBEDDING ERROR")
-            print("=" * 60)
-            print(e)
-            print("=" * 60)
-            raise
+            ),
+            operation="Embedding",
+            attempts=settings.embedding_max_attempts,
+            timeout_seconds=settings.request_timeout_seconds,
+        )
 
         vector = response.embeddings[0].values
 

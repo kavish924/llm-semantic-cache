@@ -1,284 +1,191 @@
+"""Load test for the semantic cache proxy.
+
+Starts from an empty cache (unless --keep-cache), sends a labelled mix of repeated
+and one-off questions, and reports hits, misses, bypasses and errors separately.
+
+    python load_test/run_load_test.py --requests 100 --concurrency 2 --rpm 30
+
+The defaults stay under the Gemini free-tier limits; raise --rpm and
+--concurrency for a paid key.
+"""
+
+import argparse
 import asyncio
 import csv
 import json
 import statistics
 import time
+from collections import Counter
+from dataclasses import asdict
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import httpx
 
-from generate_queries import generate_queries
-
-
-
-PROXY_URL = "http://localhost:8001/api/chat"
-
-
-MODEL = "gemini"
-
-TOTAL_REQUESTS = 100
-REPEAT_RATIO = 0.60
-CONCURRENCY = 5
-
-REQUEST_TIMEOUT = 120.0
+from generate_queries import LoadQuery, generate_queries
 
 RESULTS_DIR = Path(__file__).parent / "results"
+CSV_FIELDS = [
+    "index", "kind", "topic", "query", "status_code", "cache_status",
+    "similarity_score", "latency_seconds", "error", "answer_preview",
+]
 
 
+def parse_args(argv=None):
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--url", default="http://localhost:8001", help="proxy base URL")
+    p.add_argument("--model", default="gemini")
+    p.add_argument("--requests", type=int, default=100)
+    p.add_argument("--repeat-ratio", type=float, default=0.6)
+    p.add_argument("--concurrency", type=int, default=2)
+    p.add_argument("--rpm", type=float, default=30, help="max requests started per minute (0 = no limit)")
+    p.add_argument("--timeout", type=float, default=180.0, help="per-request timeout in seconds")
+    p.add_argument("--seed", type=int, default=42)
+    p.add_argument("--keep-cache", action="store_true", help="do not clear the cache before the run")
+    p.add_argument("--out", type=Path, default=RESULTS_DIR)
+    return p.parse_args(argv)
 
-async def send_query(client: httpx.AsyncClient, query: str, index: int):
 
-    payload = {
-        "model": MODEL,
-        "messages": [
-            {
-                "role": "user",
-                "content": query,
-            }
-        ],
-        "stream": False,
-    }
+class RateLimiter:
+    """Spaces request starts so at most `rpm` begin per minute."""
 
+    def __init__(self, rpm: float):
+        self.interval = 60.0 / rpm if rpm > 0 else 0.0
+        self.next_start = 0.0
+        self.lock = asyncio.Lock()
+
+    async def wait(self):
+        if not self.interval:
+            return
+        async with self.lock:
+            now = time.monotonic()
+            delay = self.next_start - now
+            self.next_start = max(now, self.next_start) + self.interval
+        if delay > 0:
+            await asyncio.sleep(delay)
+
+
+async def send_query(client: httpx.AsyncClient, url: str, model: str, q: LoadQuery, index: int, timeout: float) -> dict:
+    row = {"index": index, "kind": q.kind, "topic": q.topic, "query": q.text, "status_code": None,
+           "cache_status": "error", "similarity_score": None, "error": "", "answer_preview": ""}
+    payload = {"model": model, "messages": [{"role": "user", "content": q.text}], "stream": False}
     start = time.perf_counter()
-
     try:
-
-        response = await client.post(
-            PROXY_URL,
-            json=payload,
-            timeout=REQUEST_TIMEOUT,
-        )
-
-        latency = time.perf_counter() - start
-
-        print("=" * 80)
-        print("STATUS :", response.status_code)
-        print("HEADERS:", response.headers.get("content-type"))
-        print("BODY:")
-        print(response.text)
-        print("=" * 80)
-
-        response.raise_for_status()
-
-        data = response.json()
-
-        if response.status_code != 200:
-
-            return {
-                "index": index,
-                "query": query,
-                "status_code": response.status_code,
-                "cache_status": "error",
-                "similarity_score": None,
-                "latency_seconds": latency,
-                "timestamp": time.time(),
-                "response": json.dumps(data),
-                "error": f"HTTP {response.status_code}",
-            }
-
-        return {
-            "index": index,
-            "query": query,
-            "status_code": response.status_code,
-            "cache_status": data.get("cache_status", "unknown"),
-            "similarity_score": data.get("similarity_score"),
-            "latency_seconds": latency,
-            "timestamp": time.time(),
-            "response": json.dumps(data),
-            "error": "",
-        }
-
-    except Exception as e:
-
-        latency = time.perf_counter() - start
-
-        print("=" * 70)
-        print("REQUEST FAILED")
-        print("Query :", query)
-        print(type(e).__name__)
-        print(str(e))
-        print("=" * 70)
-
-        return {
-            "index": index,
-            "query": query,
-            "status_code": None,
-            "cache_status": "error",
-            "similarity_score": None,
-            "latency_seconds": latency,
-            "timestamp": time.time(),
-            "response": "",
-            "error": str(e),
-        }
+        response = await client.post(f"{url}/api/chat", json=payload, timeout=timeout)
+        row["status_code"] = response.status_code
+        try:
+            data = response.json()
+        except ValueError:
+            data = {}
+        if response.status_code == 200:
+            row["cache_status"] = data.get("cache_status", "unknown")
+            row["similarity_score"] = data.get("similarity_score")
+            row["answer_preview"] = (data.get("message") or {}).get("content", "")[:120].replace("\n", " ")
+        else:
+            row["error"] = data.get("error") or data.get("detail") or response.text[:200]
+    except Exception as exc:  # network failure, timeout
+        row["error"] = f"{type(exc).__name__}: {exc}"[:200]
+    row["latency_seconds"] = round(time.perf_counter() - start, 4)
+    return row
 
 
-
-
-
-async def run_load_test(queries):
-
-    semaphore = asyncio.Semaphore(CONCURRENCY)
+async def run(args, queries: list[LoadQuery]) -> list[dict]:
+    semaphore = asyncio.Semaphore(args.concurrency)
+    limiter = RateLimiter(args.rpm)
 
     async with httpx.AsyncClient() as client:
+        health = await client.get(f"{args.url}/health", timeout=10)
+        health.raise_for_status()
 
-        async def worker(query, idx):
+        if not args.keep_cache:
+            cleared = await client.delete(f"{args.url}/api/cache/all", timeout=30)
+            cleared.raise_for_status()
+            print(f"Cleared cache: {cleared.json()}")
 
+        async def worker(q, idx):
             async with semaphore:
-                return await send_query(client, query, idx)
-
-        tasks = [
-            worker(query, idx)
-            for idx, query in enumerate(queries)
-        ]
+                await limiter.wait()
+                return await send_query(client, args.url, args.model, q, idx, args.timeout)
 
         results = []
-
-        for future in asyncio.as_completed(tasks):
-
+        for future in asyncio.as_completed([worker(q, i) for i, q in enumerate(queries)]):
             results.append(await future)
-
             if len(results) % 10 == 0:
-                print(f"...{len(results)}/{len(tasks)} completed")
+                print(f"...{len(results)}/{len(queries)} completed")
+    return sorted(results, key=lambda r: r["index"])
 
-        return results
 
 def percentile(values, pct):
-
     if not values:
         return None
-
     values = sorted(values)
-
-    k = min(int(len(values) * pct), len(values) - 1)
-
-    return round(values[k], 4)
+    return round(values[min(int(len(values) * pct), len(values) - 1)], 4)
 
 
-def summarize(results):
+def latency_block(rows):
+    lat = [r["latency_seconds"] for r in rows]
+    return {"count": len(lat), "p50": percentile(lat, 0.50), "p95": percentile(lat, 0.95),
+            "p99": percentile(lat, 0.99), "mean": round(statistics.mean(lat), 4) if lat else None}
 
-    hits = [
-        r
-        for r in results
-        if r["cache_status"] == "hit"
-    ]
 
-    misses = [
-        r
-        for r in results
-        if r["cache_status"] == "miss"
-    ]
+def summarize(results: list[dict]) -> dict:
+    by_status = {s: [r for r in results if r["cache_status"] == s] for s in ("hit", "miss", "bypass", "error")}
+    hits, misses = by_status["hit"], by_status["miss"]
+    cacheable = len(hits) + len(misses)
 
-    errors = [
-        r
-        for r in results
-        if r["cache_status"] == "error"
-    ]
+    # The first ask of each repeated topic can only miss; every later ask could hit.
+    seen, repeat_reasks = set(), 0
+    for r in results:
+        if r["kind"] == "repeat" and r["cache_status"] in ("hit", "miss"):
+            if r["topic"] in seen:
+                repeat_reasks += 1
+            seen.add(r["topic"])
+    repeat_hits = sum(1 for r in hits if r["kind"] == "repeat")
 
-    hit_lat = [r["latency_seconds"] for r in hits]
-    miss_lat = [r["latency_seconds"] for r in misses]
-
-    summary = {
-
+    return {
         "total_requests": len(results),
-
         "hits": len(hits),
-
         "misses": len(misses),
-
-        "errors": len(errors),
-
-        "overall_hit_rate_pct":
-            round(
-                len(hits) * 100 / len(results),
-                2,
-            ) if results else 0,
-
-        "latency": {
-
-            "hit_p50": percentile(hit_lat, 0.50),
-            "hit_p95": percentile(hit_lat, 0.95),
-            "hit_p99": percentile(hit_lat, 0.99),
-
-            "miss_p50": percentile(miss_lat, 0.50),
-            "miss_p95": percentile(miss_lat, 0.95),
-            "miss_p99": percentile(miss_lat, 0.99),
-
-        },
-
-        "avg_hit_latency_seconds":
-            round(statistics.mean(hit_lat), 4)
-            if hit_lat else 0,
-
-        "avg_miss_latency_seconds":
-            round(statistics.mean(miss_lat), 4)
-            if miss_lat else 0,
-
+        "bypasses": len(by_status["bypass"]),
+        "errors": len(by_status["error"]),
+        "errors_by_status": dict(Counter(str(r["status_code"]) for r in by_status["error"])),
+        # Hit rate over requests that went through the cache and succeeded.
+        "hit_rate_pct": round(len(hits) * 100 / cacheable, 2) if cacheable else 0,
+        # Of the repeat asks that could have hit, how many did.
+        "repeat_hit_rate_pct": round(repeat_hits * 100 / repeat_reasks, 2) if repeat_reasks else None,
+        # A one-off question answered from the cache got someone else's answer.
+        "false_hits_on_unique_queries": sum(1 for r in hits if r["kind"] == "unique"),
+        "latency_seconds": {"hit": latency_block(hits), "miss": latency_block(misses),
+                            "bypass": latency_block(by_status["bypass"])},
     }
 
-    return summary
 
-def main():
+def main(argv=None):
+    args = parse_args(argv)
+    host = urlsplit(args.url).hostname
+    queries = generate_queries(total=args.requests, repeat_ratio=args.repeat_ratio, seed=args.seed)
+    print(f"Sending {len(queries)} requests to {host} (concurrency={args.concurrency}, rpm={args.rpm or 'unlimited'})...")
 
-    RESULTS_DIR.mkdir(exist_ok=True)
-
-    print("Generating queries...")
-
-    queries = generate_queries(
-        total=TOTAL_REQUESTS,
-        repeat_ratio=REPEAT_RATIO,
-    )
-
-    print(
-        f"Firing {len(queries)} requests "
-        f"(concurrency={CONCURRENCY})..."
-    )
-
-    results = asyncio.run(
-        run_load_test(queries)
-    )
-
-    csv_file = RESULTS_DIR / "load_test_raw.csv"
-
-    with open(csv_file, "w", newline="", encoding="utf-8") as f:
-
-        writer = csv.DictWriter(
-
-            f,
-
-            fieldnames=[
-
-                "index",
-                "query",
-                "status_code",
-                "cache_status",
-                "similarity_score",
-                "latency_seconds",
-                "timestamp",
-                "response",
-                "error",
-
-            ],
-
-        )
-
-        writer.writeheader()
-
-        writer.writerows(results)
-
+    started = time.time()
+    results = asyncio.run(run(args, queries))
     summary = summarize(results)
+    summary["run"] = {
+        "started_at_unix": round(started), "duration_seconds": round(time.time() - started, 1),
+        "concurrency": args.concurrency, "rpm": args.rpm, "seed": args.seed,
+        "repeat_ratio": args.repeat_ratio, "cache_cleared_first": not args.keep_cache,
+    }
 
-    summary_file = RESULTS_DIR / "load_test_summary.json"
-
-    with open(summary_file, "w") as f:
+    args.out.mkdir(parents=True, exist_ok=True)
+    with open(args.out / "load_test_raw.csv", "w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=CSV_FIELDS)
+        writer.writeheader()
+        writer.writerows(results)
+    with open(args.out / "load_test_summary.json", "w", encoding="utf-8") as f:
         json.dump(summary, f, indent=2)
 
     print("\n===== LOAD TEST SUMMARY =====\n")
-
     print(json.dumps(summary, indent=2))
-
-    print("\nCSV :", csv_file)
-
-    print("Summary :", summary_file)
+    return summary
 
 
 if __name__ == "__main__":

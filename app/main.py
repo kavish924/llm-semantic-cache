@@ -1,8 +1,8 @@
 
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
 from app.api import cache_admin
@@ -10,6 +10,8 @@ from app.api import cache_stats
 from app.api import chat
 from app.api import threshold_tuner
 from app.config import settings
+from app.metrics.prometheus_metrics import UPSTREAM_ERRORS_TOTAL
+from app.proxy.upstream import UpstreamError
 
 app = FastAPI(
     title="LLM Semantic Cache Proxy",
@@ -30,6 +32,18 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+@app.exception_handler(UpstreamError)
+async def upstream_error_handler(request: Request, exc: UpstreamError):
+    """Provider failures become a clear JSON error instead of a bare 500."""
+    UPSTREAM_ERRORS_TOTAL.labels(status=str(exc.status_code)).inc()
+    headers = {"Retry-After": "10"} if exc.retryable else None
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"error": exc.message, "retryable": exc.retryable},
+        headers=headers,
+    )
+
 
 app.include_router(
     chat.router,

@@ -15,6 +15,7 @@ from app.core.similarity import similarity_engine
 from app.core.ttl_classifier import classify_ttl
 from app.metrics.prometheus_metrics import (
     AVG_MISS_LATENCY_SECONDS,
+    CACHE_BYPASS_TOTAL,
     CACHE_HITS_TOTAL,
     CACHE_MISSES_TOTAL,
     CACHE_REQUESTS_TOTAL,
@@ -58,9 +59,8 @@ async def chat(request: ChatRequest):
 
     if threshold is None:
 
-        CACHE_MISSES_TOTAL.labels(
-            model=request.model
-        ).inc()
+        # Creative prompts skip the cache entirely: count them as bypasses, not misses.
+        CACHE_BYPASS_TOTAL.inc()
 
         if request.stream:
 
@@ -249,24 +249,26 @@ async def chat(request: ChatRequest):
     ttl_tier, ttl_seconds = classify_ttl(
         prompt_text
     )
-    if ttl_tier != "none":
+    # Never cache an empty answer (e.g. a blocked response), or a prompt whose
+    # TTL tier says not to cache. Before, the store ran for every miss.
+    if ttl_tier != "none" and response_text.strip():
         print("STEP 4 - Cache Store")
-    t = time.perf_counter()
+        t = time.perf_counter()
 
-    await similarity_engine.store(
-    embedding=embedding,
-    namespace=namespace,
-    prompt_text=prompt_text,
-    response_text=response_text,
-    model=request.model,
-    ttl_tier=ttl_tier,
-    ttl_seconds=ttl_seconds,
-    prompt_tokens=raw.get("prompt_eval_count", 0),
-    completion_tokens=raw.get("eval_count", 0),
-    finish_reason=raw.get("done_reason", "stop"),
-)
+        await similarity_engine.store(
+            embedding=embedding,
+            namespace=namespace,
+            prompt_text=prompt_text,
+            response_text=response_text,
+            model=request.model,
+            ttl_tier=ttl_tier,
+            ttl_seconds=ttl_seconds,
+            prompt_tokens=raw.get("prompt_eval_count", 0),
+            completion_tokens=raw.get("eval_count", 0),
+            finish_reason=raw.get("done_reason", "stop"),
+        )
 
-    print(f"STEP 4 DONE ({time.perf_counter() - t:.2f}s)")
+        print(f"STEP 4 DONE ({time.perf_counter() - t:.2f}s)")
     response = ChatResponse(
         model=request.model,
         created_at=datetime.now(

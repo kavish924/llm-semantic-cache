@@ -2,8 +2,8 @@
 import asyncio
 import httpx
 
-PROXY_URL = "http://localhost:8000/api/chat"
-MODEL = "gemini-3.6-flash"
+PROXY_URL = "http://localhost:8001/api/chat"  # port published by docker-compose
+MODEL = "gemini"
 
 DEMO_SEED_QUERIES = [
     "What is Python?",

@@ -5,22 +5,19 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
-    # --- Ollama ---
-    gemini_api_key: str
-    embedding_model: str = "gemini-embedding-001"
-
+    # --- Gemini ---
     gemini_api_key: str
     gemini_model: str = "gemini-3.6-flash"
+    embedding_model: str = "gemini-embedding-001"
 
     # --- Redis / vector store ---
     redis_url: str = "redis://redis:6379"
     redis_index_name: str = "llm_cache_idx"
-    embedding_dim: int = 768  # nomic-embed-text output dimension
+    embedding_dim: int = 3072  # gemini-embedding-001 output; must match redis/redisvl_schema.yaml
 
     # --- Cache policy (Phase 1 & 3) ---
     similarity_threshold: float = 0.85
     default_ttl_seconds: int = 86400      # 24h — factual/stable queries
-    short_ttl_seconds: int = 3600         # 1h — time-sensitive queries
     near_miss_margin: float = 0.05        # how far below threshold counts as "near-miss"
 
     # --- Proxy ---
@@ -51,5 +48,9 @@ class Settings(BaseSettings):
 
 # Request handling
     request_timeout_seconds: int = 60
+
+# Provider retries (Gemini free tier returns 429/503 under load)
+    llm_max_attempts: int = 4
+    embedding_max_attempts: int = 4
 
 settings = Settings()

@@ -6,6 +6,7 @@ from collections.abc import AsyncIterator
 
 from app.config import settings
 from app.models.schemas import ChatRequest
+from app.proxy.upstream import call_with_retry
 
 try:
     from google import genai
@@ -51,35 +52,24 @@ class GeminiClient:
         print(prompt)
         print("=" * 60)
 
-        try:
-            response = await asyncio.to_thread(
+        response = await call_with_retry(
+            lambda: asyncio.to_thread(
                 self.client.models.generate_content,
                 model=settings.gemini_model,
                 contents=prompt,
-            )
-
-        except ClientError as e:
-            print("\n" + "=" * 60)
-            print("GEMINI API ERROR")
-            print("=" * 60)
-            print(e)
-            print("=" * 60)
-            raise
-
-        except Exception as e:
-            print("\n" + "=" * 60)
-            print("UNEXPECTED GEMINI ERROR")
-            print("=" * 60)
-            traceback.print_exc()
-            print("=" * 60)
-            raise
+            ),
+            operation="Generation",
+            attempts=settings.llm_max_attempts,
+            timeout_seconds=settings.request_timeout_seconds,
+        )
 
         return {
             "model": settings.gemini_model,
             "created_at": None,
             "message": {
                 "role": "assistant",
-                "content": response.text,
+                # .text is None when the response is blocked or empty
+                "content": response.text or "",
             },
             "done": True,
         }

@@ -83,23 +83,24 @@ async def stream_and_cache(
         previous = gauge._value.get() or elapsed
         gauge.set(previous * 0.9 + elapsed * 0.1)
 
-        if use_cache:
+        # Store only a complete stream, only when the cache is in use, and only
+        # for prompts whose TTL tier allows caching. (Before, this block sat
+        # outside both checks and raised NameError on bypassed or failed streams.)
+        if use_cache and embedding is not None:
 
-            ttl_tier, ttl_seconds = classify_ttl(
-        prompt_text
-    )
+            ttl_tier, ttl_seconds = classify_ttl(prompt_text)
 
-    if ttl_tier != "none":
+            if ttl_tier != "none":
 
-        await similarity_engine.store(
-            embedding=embedding,
-            namespace=namespace,
-            prompt_text=prompt_text,
-            response_text=full_response,
-            model=request.model,
-            ttl_tier=ttl_tier,
-            ttl_seconds=ttl_seconds,
-            prompt_tokens=prompt_tokens,
-            completion_tokens=completion_tokens,
-            finish_reason=finish_reason,
-        )
+                await similarity_engine.store(
+                    embedding=embedding,
+                    namespace=namespace,
+                    prompt_text=prompt_text,
+                    response_text=full_response,
+                    model=request.model,
+                    ttl_tier=ttl_tier,
+                    ttl_seconds=ttl_seconds,
+                    prompt_tokens=prompt_tokens,
+                    completion_tokens=completion_tokens,
+                    finish_reason=finish_reason,
+                )

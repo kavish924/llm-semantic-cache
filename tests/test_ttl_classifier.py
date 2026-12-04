@@ -14,4 +14,8 @@ def test_poem():
 
 
 def test_history():
-    assert classify_ttl("Who invented Python?")[0] == "long"
+    assert classify_ttl("Who invented the telephone?")[0] == "long"
+
+
+def test_code_topic_gets_medium_ttl():
+    assert classify_ttl("Who invented Python?")[0] == "medium"
