@@ -150,6 +150,130 @@ def test_streaming_miss_is_sent_and_cached(monkeypatch):
     assert run(engine.count_entries()) == 1
 
 
+def _fake_gemini(monkeypatch, vec, answer="Paris", delay=0.0):
+    """Fake the embedding and generation calls; returns call counters."""
+    from app.api import chat as chat_module
+
+    calls = {"embed": 0, "llm": 0}
+
+    async def fake_embed(text):
+        calls["embed"] += 1
+        return vec
+
+    async def fake_complete(request):
+        calls["llm"] += 1
+        await asyncio.sleep(delay)
+        return {"message": {"role": "assistant", "content": answer}, "done": True}
+
+    monkeypatch.setattr(chat_module.embedding_client, "embed", fake_embed)
+    monkeypatch.setattr(chat_module.ollama_client, "chat_complete", fake_complete)
+    return calls
+
+
+def _body(text, **extra):
+    return {"model": "gemini", "messages": [{"role": "user", "content": text}], **extra}
+
+
+def test_exact_repeat_skips_the_embedding_call(monkeypatch):
+    from app.main import app
+
+    calls = _fake_gemini(monkeypatch, unit(40))
+    client = TestClient(app)
+
+    first = client.post("/api/chat", json=_body("What is the capital of France?")).json()
+    second = client.post("/api/chat", json=_body("  what is the capital of FRANCE ")).json()
+
+    assert first["cache_status"] == "miss"
+    assert second["cache_status"] == "hit" and second["similarity_score"] == 1.0
+    assert second["message"]["content"] == "Paris"
+    assert calls == {"embed": 1, "llm": 1}
+    key = next(iter(engine._entry_keys()))
+    assert int(engine.client.hget(key, "hit_count")) == 1
+
+
+def test_exact_pointer_to_an_invalidated_entry_is_ignored(monkeypatch):
+    from app.main import app
+
+    calls = _fake_gemini(monkeypatch, unit(41))
+    client = TestClient(app)
+    client.post("/api/chat", json=_body("What is the capital of France?"))
+    run(engine.invalidate_by_model("gemini"))  # leaves the pointer behind
+
+    again = client.post("/api/chat", json=_body("What is the capital of France?")).json()
+    assert again["cache_status"] == "miss"
+    assert calls == {"embed": 2, "llm": 2}
+
+
+def test_invalidate_all_removes_exact_pointers():
+    store(unit(42))
+    assert list(engine.client.scan_iter(match="exact:*"))
+    run(engine.invalidate_all())
+    assert not list(engine.client.scan_iter(match="exact:*"))
+
+
+def test_identical_concurrent_requests_make_one_gemini_call(monkeypatch):
+    import httpx
+
+    from app.main import app
+
+    calls = _fake_gemini(monkeypatch, unit(43), delay=0.3)
+
+    async def scenario():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            responses = await asyncio.gather(*(
+                client.post("/api/chat", json=_body("What is the capital of France?")) for _ in range(5)
+            ))
+        return [r.json() for r in responses]
+
+    results = run(scenario())
+    statuses = sorted(r["cache_status"] for r in results)
+    assert statuses == ["hit", "hit", "hit", "hit", "miss"]
+    assert all(r["message"]["content"] == "Paris" for r in results)
+    assert calls["llm"] == 1 and calls["embed"] == 1
+    assert run(engine.count_entries()) == 1
+
+
+def test_real_client_classes_use_the_async_gemini_api(monkeypatch):
+    from app.api import chat as chat_module
+    from app.main import app
+
+    vec = unit(44)
+
+    class Embeddings:
+        def __init__(self, values):
+            self.embeddings = [type("E", (), {"values": values})()]
+
+    class Response:
+        text = "Async answer"
+
+    class AioModels:
+        async def embed_content(self, model, contents):
+            return Embeddings(vec.tolist())
+
+        async def generate_content(self, model, contents):
+            return Response()
+
+    class FakeClient:
+        class aio:
+            models = AioModels()
+
+        class models:  # the sync API must no longer be used
+            @staticmethod
+            def embed_content(**kwargs):
+                raise AssertionError("sync embed_content called")
+
+            @staticmethod
+            def generate_content(**kwargs):
+                raise AssertionError("sync generate_content called")
+
+    monkeypatch.setattr(chat_module.embedding_client, "client", FakeClient())
+    monkeypatch.setattr(chat_module.ollama_client, "client", FakeClient())
+
+    out = TestClient(app).post("/api/chat", json=_body("Explain photosynthesis")).json()
+    assert out["cache_status"] == "miss" and out["message"]["content"] == "Async answer"
+
+
 def test_expired_entry_does_not_hide_a_valid_one():
     v = unit(3)
     # An exact-match entry that is past its expires_at but still in Redis...

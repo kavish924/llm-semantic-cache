@@ -1,6 +1,5 @@
 
 
-import asyncio
 import logging
 from collections.abc import AsyncIterator
 
@@ -47,9 +46,10 @@ class GeminiClient:
 
         logger.debug("Gemini request (%d chars)", len(prompt))
 
+        # Async client: a slow generation holds no thread, so concurrent misses are
+        # not capped by the size of the default thread pool.
         response = await call_with_retry(
-            lambda: asyncio.to_thread(
-                self.client.models.generate_content,
+            lambda: self.client.aio.models.generate_content(
                 model=settings.gemini_model,
                 contents=prompt,
             ),

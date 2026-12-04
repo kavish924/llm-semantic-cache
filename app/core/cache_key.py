@@ -1,7 +1,25 @@
-
 import hashlib
+import re
 
 from app.models.schemas import ChatRequest
+
+_WHITESPACE = re.compile(r"\s+")
+_TRAILING_PUNCTUATION = re.compile(r"[\s?.!]+$")
+
+
+def normalize_prompt(prompt: str) -> str:
+    """Canonical form for exact matching: case, spacing and trailing ?.! don't matter."""
+    text = _WHITESPACE.sub(" ", prompt.strip().lower())
+    return _TRAILING_PUNCTUATION.sub("", text)
+
+
+def exact_key(namespace: str, prompt: str) -> str:
+    """Redis key pointing at the cache entry for this exact (normalised) prompt.
+
+    Deliberately not under the "cache" prefix, so the vector index ignores it.
+    """
+    digest = hashlib.sha256(normalize_prompt(prompt).encode("utf-8")).hexdigest()[:32]
+    return f"exact:{namespace}:{digest}"
 
 
 def system_prompt_hash(system_prompt: str) -> str:

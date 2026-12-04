@@ -131,6 +131,12 @@ Build Namespace
 Select Adaptive Similarity Threshold
     │
     ▼
+Exact Match Lookup ── same prompt cached? ──► CACHE HIT (no embedding call)
+    │
+    ▼
+Join Identical Request In Flight? ── yes ──► wait, share its answer
+    │
+    ▼
 Generate Query Embedding
     │
     ▼
@@ -168,6 +174,24 @@ Redis HNSW Vector Search
 
 ### Semantic Cache
 Instead of requiring identical prompts, the cache searches for semantically similar prompts using embeddings and cosine similarity.
+
+### Exact-Match Fast Path
+Each stored entry also gets a pointer keyed by its prompt with case, spacing and
+trailing `?.!` normalised away. A repeated question is answered from that pointer
+without calling Gemini for an embedding, so it takes one Redis round trip and does
+not count against the Gemini rate limit. Paraphrases still go through the
+embedding and vector search.
+
+### Request Coalescing
+When identical (normalised) prompts arrive while the first is still being
+answered, only the first runs the lookup and the Gemini call; the others wait and
+return the same answer as hits. 20 users asking the same new question at once cost
+one Gemini call, not 20. This works per proxy process and does not apply to
+streaming requests.
+
+### Non-blocking Gemini Calls
+Embedding, generation and streaming use the Gemini SDK's async client, so slow
+calls hold no threads and concurrency is not capped by a thread pool.
 
 ### Redis HNSW Vector Search
 Redis Stack and RedisVL are used to maintain an HNSW vector index for low-latency nearest-neighbor search.
@@ -217,6 +241,7 @@ The backend exports metrics through `/metrics`. Metrics include:
 - Cache stores
 - Cache lookups
 - Estimated time saved
+- Exact-match hits (`cache_exact_hits_total`) and coalesced requests (`cache_coalesced_requests_total`)
 
 ### Grafana Dashboards
 Prometheus metrics can be visualized through Grafana for monitoring cache effectiveness and latency.

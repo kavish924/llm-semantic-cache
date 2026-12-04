@@ -131,6 +131,16 @@ CACHE_BYPASS_TOTAL = Counter(
     "Requests that skipped semantic cache",
 )
 
+EXACT_HITS_TOTAL = Counter(
+    "cache_exact_hits_total",
+    "Hits answered by exact prompt match, without an embedding call",
+)
+
+COALESCED_REQUESTS_TOTAL = Counter(
+    "cache_coalesced_requests_total",
+    "Requests answered by an identical request already in flight",
+)
+
 UPSTREAM_ERRORS_TOTAL = Counter(
     "cache_upstream_errors_total",
     "Requests that failed because the model provider failed after retries",

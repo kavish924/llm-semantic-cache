@@ -37,9 +37,10 @@ class EmbeddingClient:
         if not text.strip():
             raise ValueError("Cannot embed an empty string.")
 
+        # The async client needs no thread, so concurrent embeddings are not capped
+        # by the size of the default thread pool.
         response = await call_with_retry(
-            lambda: asyncio.to_thread(
-                self.client.models.embed_content,
+            lambda: self.client.aio.models.embed_content(
                 model=self.model,
                 contents=text,
             ),

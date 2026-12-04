@@ -9,6 +9,7 @@ from redisvl.query import VectorQuery
 from redisvl.query.filter import Num, Tag
 
 from app.config import settings
+from app.core.cache_key import exact_key
 from app.core.near_miss import NEAR_MISS_LIST_KEY
 from app.core.query_log import QUERY_LOG_KEY
 from app.core.redis_executor import run_redis
@@ -158,9 +159,35 @@ class SimilarityEngine:
 
     # ---------- store ----------
 
-    def _store(self, data: dict, key: str, ttl_seconds: int) -> None:
+    def _store(self, data: dict, key: str, ttl_seconds: int, pointer: str) -> None:
         # ttl sets a Redis EXPIRE on the key, so expired entries free their memory.
         self.index.load([data], keys=[key], ttl=ttl_seconds)
+        # Exact-match pointer with the same lifetime, so a repeat of the same prompt
+        # can be answered without an embedding call.
+        self.client.set(pointer, key, ex=ttl_seconds)
+
+    # ---------- exact match ----------
+
+    def _exact_lookup(self, pointer: str, now: float) -> dict | None:
+        entry_key = self.client.get(pointer)
+        if entry_key is None:
+            return None
+        entry_key = _text(entry_key)
+        response_text, expires_at = self.client.hmget(entry_key, ["response_text", "expires_at"])
+        if response_text is None:
+            # The entry was invalidated; drop the pointer that led to it.
+            self.client.delete(pointer)
+            return None
+        if expires_at is not None and float(_text(expires_at)) <= now:
+            return None
+        return {"id": entry_key, "response_text": _text(response_text), "similarity": 1.0}
+
+    async def exact_lookup(self, namespace: str, prompt_text: str) -> dict | None:
+        """The cached entry for this exact prompt (after normalising case and spacing), or None.
+
+        Needs no embedding, so a repeated question skips the Gemini embedding call.
+        """
+        return await run_redis(self._exact_lookup, exact_key(namespace, prompt_text), time.time())
 
     async def store(
         self,
@@ -194,7 +221,7 @@ class SimilarityEngine:
             "finish_reason": finish_reason or "stop",
             "embedding": self._vector_bytes(embedding),
         }
-        await run_redis(self._store, data, key, ttl_seconds)
+        await run_redis(self._store, data, key, ttl_seconds, exact_key(namespace, prompt_text))
         CACHE_STORES_TOTAL.inc()
         await self.refresh_size()
         return key
@@ -258,15 +285,26 @@ class SimilarityEngine:
     async def invalidate_by_prefix(self, prefix: str) -> int:
         return await self._finish_invalidation(await run_redis(self._delete_matching, f"cache:{prefix}*"))
 
+    def _delete_pointers(self, pattern: str) -> None:
+        # Exact-match pointers. Not counted as entries: a pointer to a deleted entry is
+        # harmless (exact_lookup drops it), this only frees the memory sooner.
+        for batch in self._entry_key_batches(pattern):
+            self.client.delete(*batch)
+
     async def invalidate_by_namespace(self, namespace: str) -> int:
         # The trailing colon stops "abc" from also matching namespace "abcd...".
-        return await self.invalidate_by_prefix(f"{namespace}:")
+        deleted = await self.invalidate_by_prefix(f"{namespace}:")
+        await run_redis(self._delete_pointers, f"exact:{namespace}:*")
+        return deleted
 
     async def invalidate_by_model(self, model: str) -> int:
+        # Pointers to the deleted entries are dropped lazily by exact_lookup.
         return await self._finish_invalidation(await run_redis(self._delete_matching, model=model))
 
     async def invalidate_all(self) -> int:
-        return await self._finish_invalidation(await run_redis(self._delete_matching))
+        deleted = await self._finish_invalidation(await run_redis(self._delete_matching))
+        await run_redis(self._delete_pointers, "exact:*")
+        return deleted
 
 
 similarity_engine = SimilarityEngine()

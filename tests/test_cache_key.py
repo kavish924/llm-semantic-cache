@@ -36,3 +36,19 @@ def test_extract_user_prompt_gets_latest_user_turn():
 def test_system_prompt_hash_is_deterministic():
     assert system_prompt_hash("hello") == system_prompt_hash("hello")
     assert system_prompt_hash("hello") != system_prompt_hash("world")
+
+
+def test_normalize_prompt_ignores_case_spacing_and_trailing_punctuation():
+    from app.core.cache_key import normalize_prompt
+
+    assert normalize_prompt("  What is   Redis? ") == "what is redis"
+    assert normalize_prompt("WHAT IS REDIS!!") == "what is redis"
+    assert normalize_prompt("what is redis") != normalize_prompt("what is python")
+
+
+def test_exact_key_is_scoped_by_namespace_and_outside_index_prefix():
+    from app.core.cache_key import exact_key
+
+    assert exact_key("ns", "What is Redis?") == exact_key("ns", "what is redis")
+    assert exact_key("ns", "What is Redis?") != exact_key("other", "What is Redis?")
+    assert exact_key("ns", "x").startswith("exact:ns:")
