@@ -1,15 +1,11 @@
+# Used by the main docker-compose.yml: the proxy runs in the same Compose network.
+# (monitoring/prometheus/prometheus.yml is for a proxy running on the host instead.)
 global:
-
   scrape_interval: 5s
 
 scrape_configs:
-
   - job_name: semantic-cache
-
     metrics_path: /metrics
-
     static_configs:
-
       - targets:
-
-          - host.docker.internal:8001
+          - proxy:8001

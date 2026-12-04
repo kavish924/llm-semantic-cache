@@ -1,104 +1,42 @@
-function CacheBadge({
-  cacheStatus,
-  similarity,
-  latency,
-  model,
-  namespace,
-}) {
-  const status = cacheStatus || "unknown";
+const BADGES = {
+  hit: { color: "bg-green-600", text: "CACHE HIT" },
+  miss: { color: "bg-red-600", text: "CACHE MISS" },
+  bypass: { color: "bg-yellow-600", text: "CACHE BYPASS" },
+  none: { color: "bg-gray-600", text: "NO REQUEST YET" },
+};
 
-  const badgeStyle = {
-    hit: {
-      color: "bg-green-500",
-      text: "CACHE HIT",
-      icon: "🟢",
-    },
-    miss: {
-      color: "bg-red-500",
-      text: "CACHE MISS",
-      icon: "🔴",
-    },
-    bypass: {
-      color: "bg-yellow-500",
-      text: "CACHE BYPASS",
-      icon: "🟡",
-    },
-    unknown: {
-      color: "bg-gray-500",
-      text: "UNKNOWN",
-      icon: "⚪",
-    },
-  };
+function Field({ label, children, className = "" }) {
+  return (
+    <div className="min-w-0">
+      <p className="text-gray-400 text-sm">{label}</p>
+      <p className={`font-medium truncate ${className}`}>{children}</p>
+    </div>
+  );
+}
 
-  const current = badgeStyle[status] || badgeStyle.unknown;
+function CacheBadge({ result, model }) {
+  const badge = BADGES[result?.cache_status] || BADGES.none;
+  const similarity = result?.similarity_score;
 
   return (
     <div className="bg-slate-800 rounded-xl shadow-lg p-6">
-
-      {/* Header */}
-
-      <div className="flex justify-between items-center mb-6">
-
-        <h2 className="text-2xl font-bold">
-          Cache Status
-        </h2>
-
-        <div
-          className={`${current.color} text-white px-4 py-2 rounded-lg font-semibold`}
-        >
-          {current.icon} {current.text}
-        </div>
-
+      <div className="flex flex-wrap gap-3 justify-between items-center mb-6">
+        <h2 className="text-2xl font-bold">Cache Status</h2>
+        <div className={`${badge.color} text-white px-4 py-2 rounded-lg font-semibold`}>{badge.text}</div>
       </div>
 
-      {/* Details */}
-
-      <div className="grid grid-cols-2 gap-y-4 gap-x-10">
-
-        <div>
-          <p className="text-gray-400 text-sm">
-            Similarity Score
-          </p>
-
-          <p className="text-xl font-semibold text-cyan-400">
-            {similarity !== null
-              ? similarity.toFixed(4)
-              : "--"}
-          </p>
-        </div>
-
-        <div>
-          <p className="text-gray-400 text-sm">
-            Request Latency
-          </p>
-
-          <p className="text-xl font-semibold">
-            {latency} ms
-          </p>
-        </div>
-
-        <div>
-          <p className="text-gray-400 text-sm">
-            Model
-          </p>
-
-          <p className="font-medium">
-            {model || "--"}
-          </p>
-        </div>
-
-        <div>
-          <p className="text-gray-400 text-sm">
-            Namespace
-          </p>
-
-          <p className="font-medium">
-            {namespace || "default"}
-          </p>
-        </div>
-
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-y-4 gap-x-10">
+        <Field label="Similarity score" className="text-xl text-cyan-400">
+          {similarity != null ? similarity.toFixed(4) : "--"}
+        </Field>
+        <Field label="Request latency" className="text-xl">
+          {result ? `${result.latency} ms` : "--"}
+        </Field>
+        <Field label="Generation model">{model || "--"}</Field>
+        <Field label="Cache namespace" className="font-mono text-sm">
+          {result?.namespace || "--"}
+        </Field>
       </div>
-
     </div>
   );
 }

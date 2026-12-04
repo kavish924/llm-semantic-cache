@@ -1,8 +1,25 @@
-from fastapi import APIRouter
+import secrets
 
+from fastapi import APIRouter, Depends, Header, HTTPException
+
+from app.config import settings
 from app.core.similarity import similarity_engine
 
-router = APIRouter(prefix="/api/cache", tags=["Cache Admin"])
+
+async def require_admin_key(x_admin_key: str | None = Header(default=None)):
+    """Checks X-Admin-Key when ADMIN_API_KEY is set. Unset means open (local use only)."""
+    expected = settings.admin_api_key
+    if not expected:
+        return
+    if not x_admin_key or not secrets.compare_digest(x_admin_key, expected):
+        raise HTTPException(status_code=401, detail="Missing or wrong X-Admin-Key header.")
+
+
+router = APIRouter(
+    prefix="/api/cache",
+    tags=["Cache Admin"],
+    dependencies=[Depends(require_admin_key)],
+)
 
 
 @router.delete("/all")

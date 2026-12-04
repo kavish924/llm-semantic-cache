@@ -1,0 +1,180 @@
+"""Runs the real cache engine and /api/chat against Redis Stack, with Gemini faked.
+
+Skipped unless TEST_REDIS_URL is set (see conftest.py). It clears that Redis.
+
+    docker run -d --name semcache-test-redis -p 6380:6379 redis/redis-stack-server:latest
+    TEST_REDIS_URL=redis://localhost:6380 pytest tests/test_redis_integration.py
+"""
+
+import asyncio
+import os
+import time
+
+import numpy as np
+import pytest
+
+pytestmark = pytest.mark.skipif(not os.environ.get("TEST_REDIS_URL"), reason="TEST_REDIS_URL not set")
+
+if os.environ.get("TEST_REDIS_URL"):
+    from fastapi.testclient import TestClient
+
+    from app.config import settings
+    from app.core.query_log import QUERY_LOG_KEY
+    from app.core.similarity import similarity_engine as engine
+
+DIM = 3072
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+def unit(seed: int) -> np.ndarray:
+    v = np.random.default_rng(seed).normal(size=DIM).astype(np.float32)
+    return v / np.linalg.norm(v)
+
+
+def near(v: np.ndarray, noise: float, seed: int = 99) -> np.ndarray:
+    w = v + noise * np.random.default_rng(seed).normal(size=DIM).astype(np.float32) / np.sqrt(DIM)
+    return w / np.linalg.norm(w)
+
+
+def store(vec, ns="ns1", model="m1", ttl=3600, text="answer"):
+    return run(engine.store(embedding=vec, namespace=ns, prompt_text="q", response_text=text,
+                            model=model, ttl_tier="long", ttl_seconds=ttl))
+
+
+@pytest.fixture(autouse=True)
+def clean():
+    run(engine.invalidate_all())
+    engine.client.delete(QUERY_LOG_KEY)
+    yield
+    run(engine.invalidate_all())
+
+
+def test_store_sets_redis_ttl_and_lookup_hits_with_key():
+    v = unit(1)
+    key = store(v, ttl=600)
+    assert 0 < engine.client.ttl(key) <= 600
+
+    result = run(engine.lookup(v, "ns1", 0.9))
+    assert result["hit"]["id"] == key
+    assert result["hit"]["similarity"] > 0.999
+
+
+def test_hit_count_increments():
+    key = store(unit(2))
+    run(engine.increment_hit_count(key))
+    run(engine.increment_hit_count(key))
+    assert int(engine.client.hget(key, "hit_count")) == 2
+
+
+def test_expired_entry_does_not_hide_a_valid_one():
+    v = unit(3)
+    # An exact-match entry that is past its expires_at but still in Redis...
+    engine.index.load([{
+        "namespace": "ns1", "prompt_text": "q", "response_text": "stale", "model": "m1",
+        "ttl_tier": "long", "created_at": time.time() - 100, "expires_at": time.time() - 10,
+        "hit_count": 0, "prompt_tokens": 0, "completion_tokens": 0, "finish_reason": "stop",
+        "embedding": v.tobytes(),
+    }], keys=["cache:ns1:stale"])
+    # ...and a slightly less similar entry that is still valid.
+    store(near(v, 0.3), text="fresh")
+
+    result = run(engine.lookup(v, "ns1", 0.9))
+    assert result["hit"] is not None
+    assert result["hit"]["response_text"] == "fresh"
+
+
+def test_namespaces_are_isolated():
+    v = unit(4)
+    store(v, ns="other")
+    assert run(engine.lookup(v, "ns1", 0.9))["hit"] is None
+
+
+def test_invalidate_by_model_ignores_log_lists_and_keeps_them():
+    store(unit(5), model="m1")
+    store(unit(6), model="m2")
+    engine.client.lpush(QUERY_LOG_KEY, "{}")  # used to raise WRONGTYPE on hget
+
+    assert run(engine.invalidate_by_model("m1")) == 1
+    assert run(engine.count_entries()) == 1
+    assert engine.client.llen(QUERY_LOG_KEY) == 1
+
+
+def test_invalidate_namespace_does_not_touch_namespace_sharing_its_prefix():
+    store(unit(7), ns="abc")
+    store(unit(8), ns="abcd")
+    assert run(engine.invalidate_by_namespace("abc")) == 1
+    assert run(engine.count_entries()) == 1
+
+
+def test_index_is_not_rebuilt_on_restart():
+    from app.core.similarity import SimilarityEngine
+
+    store(unit(9))
+    SimilarityEngine()  # simulates an app restart
+    assert run(engine.count_entries()) == 1
+
+
+def test_admin_key_protects_delete_endpoints(monkeypatch):
+    from app.main import app
+
+    client = TestClient(app)
+    store(unit(11))
+
+    # Unset: open, as before.
+    monkeypatch.setattr(settings, "admin_api_key", None)
+    assert client.delete("/api/cache/prefix/nothing-matches").status_code == 200
+
+    monkeypatch.setattr(settings, "admin_api_key", "s3cret")
+    assert client.delete("/api/cache/all").status_code == 401
+    assert client.delete("/api/cache/all", headers={"X-Admin-Key": "wrong"}).status_code == 401
+    assert run(engine.count_entries()) == 1
+    ok = client.delete("/api/cache/all", headers={"X-Admin-Key": "s3cret"})
+    assert ok.status_code == 200 and ok.json()["deleted"] == 1
+
+    # Read-only endpoints stay open.
+    assert client.get("/api/cache/stats").status_code == 200
+
+
+def test_chat_miss_then_hit(monkeypatch):
+    from app.api import chat as chat_module
+    from app.main import app
+
+    vec = unit(10)
+    calls = {"llm": 0}
+
+    async def fake_embed(text):
+        return vec
+
+    async def fake_complete(request):
+        calls["llm"] += 1
+        return {"message": {"role": "assistant", "content": "Paris"}, "done": True}
+
+    monkeypatch.setattr(chat_module.embedding_client, "embed", fake_embed)
+    monkeypatch.setattr(chat_module.ollama_client, "chat_complete", fake_complete)
+
+    client = TestClient(app)
+    body = {"model": "gemini", "messages": [{"role": "user", "content": "What is the capital of France?"}]}
+
+    first = client.post("/api/chat", json=body).json()
+    second = client.post("/api/chat", json=body).json()
+
+    assert first["cache_status"] == "miss" and first["model"] == "gemini"
+    assert second["cache_status"] == "hit" and second["message"]["content"] == "Paris"
+    assert second["model"] == "gemini"
+    assert first["namespace"] and first["namespace"] == second["namespace"]
+    assert calls["llm"] == 1
+
+    key = next(iter(engine._entry_keys()))
+    assert int(engine.client.hget(key, "hit_count")) == 1
+
+    stats = client.get("/api/cache/stats").json()
+    assert stats["cache_entries"] == 1  # the query log list is not counted
+    # Counters are process-wide, so other tests may have added to them.
+    assert stats["hits"] >= 1 and stats["misses"] >= 1 and stats["requests"] >= 2
+    assert stats["hit_rate_pct"] is not None
+
+    metrics = client.get("/metrics").text
+    assert 'cache_threshold_selected_total{threshold="0.85"}' in metrics or settings.similarity_threshold != 0.85

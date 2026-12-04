@@ -1,7 +1,7 @@
 
 
 import asyncio
-import traceback
+import logging
 from collections.abc import AsyncIterator
 
 from app.config import settings
@@ -14,6 +14,8 @@ try:
 except ImportError:  # pragma: no cover
     genai = None
     ClientError = Exception
+
+logger = logging.getLogger(__name__)
 
 
 class GeminiClient:
@@ -28,10 +30,7 @@ class GeminiClient:
             api_key=settings.gemini_api_key
         )
 
-        print("=" * 60)
-        print("Gemini initialized")
-        print(f"Model : {settings.gemini_model}")
-        print("=" * 60)
+        logger.info("Gemini generation client ready (model=%s)", settings.gemini_model)
 
     def _build_prompt(self, request: ChatRequest) -> str:
         return "\n".join(
@@ -46,11 +45,7 @@ class GeminiClient:
 
         prompt = self._build_prompt(request)
 
-        print("\n" + "=" * 60)
-        print("GEMINI REQUEST")
-        print("=" * 60)
-        print(prompt)
-        print("=" * 60)
+        logger.debug("Gemini request (%d chars)", len(prompt))
 
         response = await call_with_retry(
             lambda: asyncio.to_thread(
@@ -104,16 +99,8 @@ class GeminiClient:
 
             yield {"done": True}
 
-        except ClientError as e:
-            print("\n" + "=" * 60)
-            print("GEMINI STREAM ERROR")
-            print("=" * 60)
-            print(e)
-            print("=" * 60)
-            raise
-
         except Exception:
-            traceback.print_exc()
+            logger.exception("Gemini stream error")
             raise
 
 

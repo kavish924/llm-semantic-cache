@@ -43,6 +43,9 @@ class ChatResponse(BaseModel):
         "anthropic",
     ] = "gemini"
 
+    # The model name the client asked for (echoed back, as Ollama does).
+    model: Optional[str] = None
+
     created_at: str
 
     message: ChatResponseMessage
@@ -58,6 +61,9 @@ class ChatResponse(BaseModel):
     cache_status: Literal["hit", "miss", "bypass"] = "miss"
 
     similarity_score: Optional[float] = None
+
+    # The cache namespace used (hash of system prompt, model and options).
+    namespace: Optional[str] = None
 
 
 
@@ -79,4 +85,14 @@ class ThresholdTestRequest(BaseModel):
             0.97,
             0.98,
         ]
+    )
+
+    min_hit_retention: float = Field(
+        default=0.9,
+        gt=0.0,
+        le=1.0,
+        description=(
+            "The recommended threshold is the strictest one that still keeps this "
+            "share of the hits the loosest tested threshold would get."
+        ),
     )

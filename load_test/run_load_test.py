@@ -13,6 +13,7 @@ import argparse
 import asyncio
 import csv
 import json
+import os
 import statistics
 import time
 from collections import Counter
@@ -42,6 +43,8 @@ def parse_args(argv=None):
     p.add_argument("--timeout", type=float, default=180.0, help="per-request timeout in seconds")
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--keep-cache", action="store_true", help="do not clear the cache before the run")
+    p.add_argument("--admin-key", default=os.environ.get("ADMIN_API_KEY"),
+                   help="X-Admin-Key for clearing the cache (default: $ADMIN_API_KEY)")
     p.add_argument("--out", type=Path, default=RESULTS_DIR)
     return p.parse_args(argv)
 
@@ -98,7 +101,8 @@ async def run(args, queries: list[LoadQuery]) -> list[dict]:
         health.raise_for_status()
 
         if not args.keep_cache:
-            cleared = await client.delete(f"{args.url}/api/cache/all", timeout=30)
+            headers = {"X-Admin-Key": args.admin_key} if args.admin_key else {}
+            cleared = await client.delete(f"{args.url}/api/cache/all", headers=headers, timeout=30)
             cleared.raise_for_status()
             print(f"Cleared cache: {cleared.json()}")
 
