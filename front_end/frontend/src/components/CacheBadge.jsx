@@ -2,6 +2,7 @@ const BADGES = {
   hit: { color: "bg-green-600", text: "CACHE HIT" },
   miss: { color: "bg-red-600", text: "CACHE MISS" },
   bypass: { color: "bg-yellow-600", text: "CACHE BYPASS" },
+  failed: { color: "bg-red-800", text: "REQUEST FAILED" },
   none: { color: "bg-gray-600", text: "NO REQUEST YET" },
 };
 
@@ -14,8 +15,8 @@ function Field({ label, children, className = "" }) {
   );
 }
 
-function CacheBadge({ result, model }) {
-  const badge = BADGES[result?.cache_status] || BADGES.none;
+function CacheBadge({ result, failed, model }) {
+  const badge = failed ? BADGES.failed : BADGES[result?.cache_status] || BADGES.none;
   const similarity = result?.similarity_score;
 
   return (

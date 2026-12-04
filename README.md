@@ -670,8 +670,13 @@ Running the proxy on the host instead of in Docker? Start just Prometheus and Gr
 (with the same dashboard) with:
 
 ```bash
+uvicorn app.main:app --host 0.0.0.0 --port 8001
 docker compose -f monitoring/docker-compose.yml up -d
 ```
+
+On Linux the proxy must listen on `0.0.0.0` (not the default `127.0.0.1`) for
+Prometheus in Docker to reach it. That also exposes it to your network, so set
+`ADMIN_API_KEY` or firewall port 8001.
 
 ### Grafana
 
@@ -878,7 +883,10 @@ Before making the proxy reachable from other machines:
 - Set `ADMIN_API_KEY`. Without it, anyone who can reach the proxy can call
   `DELETE /api/cache/...` and wipe the cache; the proxy logs a warning at startup.
   With it, those calls need the header `X-Admin-Key: <value>`.
-- Set `GRAFANA_ADMIN_PASSWORD` (the default is `admin`).
+- Set `GRAFANA_ADMIN_PASSWORD` (the default is `admin`). Grafana only reads it when it
+  first creates its data volume; if the stack has run before, change the password in
+  Grafana's UI or with
+  `docker exec llm-cache-grafana grafana cli admin reset-admin-password <new password>`.
 - Keep Redis private, or give it a password: it stores every cached prompt and answer.
 
 `docker-compose.yml` binds every port to `127.0.0.1` for this reason.

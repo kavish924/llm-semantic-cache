@@ -80,14 +80,21 @@ class GeminiClient:
         prompt = self._build_prompt(request)
 
         try:
-            stream = await asyncio.to_thread(
-                lambda: self.client.models.generate_content_stream(
+            # The async client streams without blocking the event loop. (Iterating the
+            # sync stream here blocked every other request until the answer finished.)
+            # Opening the stream is retried like other calls; a failure mid-stream is not,
+            # since part of the answer has already been sent.
+            stream = await call_with_retry(
+                lambda: self.client.aio.models.generate_content_stream(
                     model=settings.gemini_model,
                     contents=prompt,
-                )
+                ),
+                operation="Generation",
+                attempts=settings.llm_max_attempts,
+                timeout_seconds=settings.request_timeout_seconds,
             )
 
-            for chunk in stream:
+            async for chunk in stream:
                 if chunk.text:
                     yield {
                         "message": {

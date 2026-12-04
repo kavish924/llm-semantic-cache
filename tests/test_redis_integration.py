@@ -69,6 +69,87 @@ def test_hit_count_increments():
     assert int(engine.client.hget(key, "hit_count")) == 2
 
 
+def test_hit_count_does_not_recreate_an_expired_entry():
+    key = store(unit(12))
+    engine.client.delete(key)  # as if its TTL fired between the search and the increment
+    assert run(engine.increment_hit_count(key)) is None
+    assert not engine.client.exists(key)
+    assert run(engine.count_entries()) == 0
+
+
+def test_invalidations_work_across_batches(monkeypatch):
+    import app.core.similarity as similarity
+
+    monkeypatch.setattr(similarity, "BATCH_SIZE", 2)
+    for i in range(5):
+        store(unit(20 + i), model="m1" if i % 2 == 0 else "m2")
+    engine.client.lpush(QUERY_LOG_KEY, "{}")
+
+    assert run(engine.invalidate_by_model("m1")) == 3
+    assert run(engine.count_entries()) == 2
+    assert run(engine.invalidate_all()) == 2
+    assert engine.client.llen(QUERY_LOG_KEY) == 1
+
+
+def test_index_vector_dim_parses_ft_info():
+    from app.core.similarity import index_vector_dim
+
+    info = {"attributes": [
+        ["identifier", "namespace", "attribute", "namespace", "type", "TAG"],
+        [b"identifier", b"embedding", b"attribute", b"embedding", b"type", b"VECTOR", b"DIM", 768],
+    ]}
+    assert index_vector_dim(info) == 768
+    assert index_vector_dim({"attributes": []}) is None
+    assert index_vector_dim(engine.index.info()) == DIM
+
+
+def test_startup_refuses_an_index_with_other_dimensions(monkeypatch):
+    monkeypatch.setattr(engine.index.schema.fields["embedding"].attrs, "dims", 768)
+    with pytest.raises(RuntimeError, match="3072-dimension vectors"):
+        engine._check_vector_dim()
+
+
+def test_streaming_miss_is_sent_and_cached(monkeypatch):
+    from app.api import chat as chat_module
+    from app.main import app
+
+    vec = unit(30)
+
+    async def fake_embed(text):
+        return vec
+
+    class Chunk:
+        def __init__(self, text):
+            self.text = text
+
+    async def chunks():
+        for part in ["Hel", "lo"]:
+            await asyncio.sleep(0)
+            yield Chunk(part)
+
+    class FakeAioModels:
+        async def generate_content_stream(self, model, contents):
+            return chunks()
+
+    class FakeClient:
+        class aio:
+            models = FakeAioModels()
+
+    monkeypatch.setattr(chat_module.embedding_client, "embed", fake_embed)
+    monkeypatch.setattr(chat_module.ollama_client, "client", FakeClient())
+
+    body = {"model": "gemini", "stream": True,
+            "messages": [{"role": "user", "content": "Say hello"}]}
+    with TestClient(app).stream("POST", "/api/chat", json=body) as response:
+        lines = [line for line in response.iter_lines() if line]
+
+    import json
+    parts = [json.loads(line) for line in lines]
+    assert "".join(p.get("message", {}).get("content", "") for p in parts) == "Hello"
+    assert parts[-1] == {"done": True}
+    assert run(engine.count_entries()) == 1
+
+
 def test_expired_entry_does_not_hide_a_valid_one():
     v = unit(3)
     # An exact-match entry that is past its expires_at but still in Redis...

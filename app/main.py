@@ -9,10 +9,18 @@ from app.config import settings
 
 # Configure logging before the modules below create their clients and log.
 # Set LOG_LEVEL=DEBUG to see per-request lookup details.
+_log_level = settings.log_level.strip().upper()
+_valid_log_level = _log_level in logging.getLevelNamesMapping()
 logging.basicConfig(
-    level=settings.log_level.upper(),
+    level=_log_level if _valid_log_level else "INFO",
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
+if not _valid_log_level:
+    # A typo here used to stop the proxy from starting; fall back instead.
+    logging.getLogger(__name__).warning(
+        "Unknown LOG_LEVEL %r; using INFO. Use DEBUG, INFO, WARNING, ERROR or CRITICAL.",
+        settings.log_level,
+    )
 
 from app.api import cache_admin  # noqa: E402
 from app.api import cache_stats  # noqa: E402

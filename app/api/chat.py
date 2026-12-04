@@ -1,4 +1,3 @@
-import asyncio
 import logging
 import time
 from datetime import datetime, timezone
@@ -11,6 +10,7 @@ from app.core.cache_key import build_namespace, extract_user_prompt
 from app.core.embeddings import embedding_client
 from app.core.near_miss import near_miss_logger
 from app.core.query_log import query_log
+from app.core.redis_executor import run_redis
 from app.core.similarity import similarity_engine
 from app.core.ttl_classifier import classify_ttl
 from app.metrics.prometheus_metrics import (
@@ -102,7 +102,7 @@ async def chat(request: ChatRequest):
         threshold=threshold,
     )
 
-    await asyncio.to_thread(
+    await run_redis(
         query_log.log,
         namespace=namespace,
         best_similarity=lookup["best_similarity"],
@@ -134,7 +134,7 @@ async def chat(request: ChatRequest):
         near = lookup["near_miss"]
         NEAR_MISS_TOTAL.inc()
         SIMILARITY_SCORE.labels(outcome="near_miss").observe(near["similarity"])
-        await asyncio.to_thread(
+        await run_redis(
             near_miss_logger.log,
             prompt=prompt_text,
             similarity=near["similarity"],
