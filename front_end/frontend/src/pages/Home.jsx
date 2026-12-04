@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { sendPrompt } from "../api/chat";
+import { useCallback, useEffect, useState } from "react";
+import { errorMessage, getHealth, getStats, sendPrompt } from "../api/chat";
 
 import Navbar from "../components/Navbar";
 import PromptBox from "../components/PromptBox";
@@ -7,89 +7,76 @@ import CacheBadge from "../components/CacheBadge";
 import ResponseCard from "../components/ResponseCard";
 import StatsCard from "../components/StatsCard";
 
+const HEALTH_POLL_MS = 15000;
+
 function Home() {
-
-  // ----------------------------
-  // State
-  // ----------------------------
   const [prompt, setPrompt] = useState("");
-  const [response, setResponse] = useState("");
-  const [cacheStatus, setCacheStatus] = useState("");
-  const [similarity, setSimilarity] = useState(null);
-  const [latency, setLatency] = useState(0);
+  const [systemPrompt, setSystemPrompt] = useState("");
+  const [result, setResult] = useState(null); // last successful response
+  const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
-  const [model, setModel] = useState("llama3.2:latest");
-  const [namespace, setNamespace] = useState("default");
 
-  // ----------------------------
-  // Submit Function
-  // ----------------------------
- const handleSubmit = async () => {
-  if (!prompt.trim()) return;
+  // null while the first check runs, then the /health body or false if unreachable.
+  const [health, setHealth] = useState(null);
+  const [stats, setStats] = useState(null);
 
-  setLoading(true);
+  const refresh = useCallback(async () => {
+    try {
+      setHealth(await getHealth());
+    } catch {
+      setHealth(false);
+      return;
+    }
+    try {
+      setStats(await getStats());
+    } catch {
+      setStats(null);
+    }
+  }, []);
 
-  try {
-    const data = await sendPrompt(prompt, model);
+  useEffect(() => {
+    // Initial check plus polling; the state updates happen after each request resolves.
+    refresh();
+    const id = setInterval(refresh, HEALTH_POLL_MS);
+    return () => clearInterval(id);
+  }, [refresh]);
 
-    console.log("Complete Response:", data);
+  const handleSubmit = async () => {
+    if (!prompt.trim() || loading) return;
 
-    setResponse(
-      data.message?.content ??
-      data.response ??
-      data.content ??
-      "No response received."
-    );
-
-    setCacheStatus(data.cache_status ?? "");
-    setSimilarity(data.similarity_score ?? null);
-    setLatency(data.latency ?? 0);
-
-  } catch (err) {
-    console.error(err);
-    setResponse("Error: " + (err.detail || err.message));
-  } finally {
-    setLoading(false);
-  }
-};
+    setLoading(true);
+    setError("");
+    try {
+      setResult(await sendPrompt(prompt, systemPrompt));
+    } catch (err) {
+      setResult(null);
+      setError(errorMessage(err));
+    } finally {
+      setLoading(false);
+      refresh();
+    }
+  };
 
   return (
     <div className="min-h-screen bg-slate-900 text-white">
+      <Navbar health={health} />
 
-      <Navbar />
+      <div className="max-w-6xl mx-auto p-4 sm:p-6 space-y-6">
+        <PromptBox
+          prompt={prompt}
+          setPrompt={setPrompt}
+          systemPrompt={systemPrompt}
+          setSystemPrompt={setSystemPrompt}
+          onSubmit={handleSubmit}
+          loading={loading}
+        />
 
-      <div className="max-w-6xl mx-auto p-6 space-y-6">
+        <CacheBadge result={result} model={health?.generation_model} />
 
-        {/* We'll pass props here next */}
+        <ResponseCard response={result?.message?.content} error={error} loading={loading} />
 
-       <PromptBox
-    prompt={prompt}
-    setPrompt={setPrompt}
-    onSubmit={handleSubmit}
-    loading={loading}
-    model={model}
-    setModel={setModel}
-    namespace={namespace}
-    setNamespace={setNamespace}
-/>
-
-
-        <CacheBadge
-    cacheStatus={cacheStatus}
-    similarity={similarity}
-    latency={latency}
-    model={model}
-    namespace={namespace}
-/>
-
-        <ResponseCard
-  response={response}
-/>
-
-        <StatsCard />
-
+        <StatsCard stats={stats} />
       </div>
-
     </div>
   );
 }

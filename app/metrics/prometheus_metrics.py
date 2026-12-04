@@ -148,3 +148,25 @@ STREAM_CACHE_STORES_TOTAL = Counter(
     "cache_stream_cache_store_total",
     "Streaming responses stored",
 )
+
+
+def counter_total(counter: Counter) -> float:
+    """Sum of a counter across all its labels, since this process started."""
+    return sum(
+        sample.value
+        for family in counter.collect()
+        for sample in family.samples
+        if sample.name.endswith("_total")
+    )
+
+
+def avg_miss_latency(model: str) -> float:
+    """Current rolling-average miss latency for a model (0 before the first miss)."""
+    return AVG_MISS_LATENCY_SECONDS.labels(model=model)._value.get() or 0.0
+
+
+def record_miss_latency(model: str, elapsed: float) -> None:
+    """Observe one miss and update the exponential moving average used to estimate time saved."""
+    LATENCY_MISS_SECONDS.labels(model=model).observe(elapsed)
+    previous = avg_miss_latency(model) or elapsed
+    AVG_MISS_LATENCY_SECONDS.labels(model=model).set(previous * 0.9 + elapsed * 0.1)

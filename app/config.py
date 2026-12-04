@@ -53,4 +53,14 @@ class Settings(BaseSettings):
     llm_max_attempts: int = 4
     embedding_max_attempts: int = 4
 
+# Security
+    # When set, DELETE /api/cache/... requires the header X-Admin-Key with this value.
+    admin_api_key: str | None = None
+    # Comma-separated browser origins allowed by CORS.
+    cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
 settings = Settings()

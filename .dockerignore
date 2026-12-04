@@ -5,11 +5,11 @@ __pycache__
 .git
 .gitignore
 
-frontend/node_modules
-
-monitoring/prometheus_data
-
-grafana
+# The backend image needs none of these; the frontend has its own image.
+front_end
+docs
+monitoring
+load_test/results
 
 *.pyc
 *.pyo

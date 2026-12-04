@@ -1,17 +1,11 @@
-
-
 import json
 import logging
 import time
 from typing import AsyncIterator
 
-from app.core.embeddings import embedding_client
 from app.core.similarity import similarity_engine
 from app.core.ttl_classifier import classify_ttl
-from app.metrics.prometheus_metrics import (
-    LATENCY_MISS_SECONDS,
-    AVG_MISS_LATENCY_SECONDS,
-)
+from app.metrics.prometheus_metrics import STREAM_CACHE_STORES_TOTAL, record_miss_latency
 from app.models.schemas import ChatRequest
 from app.proxy.ollama_client import ollama_client
 
@@ -24,14 +18,10 @@ async def stream_and_cache(
     prompt_text: str,
     embedding,
     use_cache: bool = True,
-
 ) -> AsyncIterator[bytes]:
     start = time.perf_counter()
 
-    
-
     buffer_parts: list[str] = []
-
     finish_reason = "stop"
     prompt_tokens = 0
     completion_tokens = 0
@@ -39,13 +29,9 @@ async def stream_and_cache(
 
     try:
         async for chunk in ollama_client.chat_stream(request):
-
-
             content = chunk.get("message", {}).get("content")
-
             if content:
                 buffer_parts.append(content)
-
 
             if chunk.get("done", False):
                 finish_reason = chunk.get("done_reason", "stop")
@@ -57,50 +43,38 @@ async def stream_and_cache(
 
     except Exception:
         logger.exception("Streaming interrupted")
-
-        error_chunk = {
-            "error": "Streaming interrupted",
-            "done": True,
-        }
-
-        yield (json.dumps(error_chunk) + "\n").encode("utf-8")
+        yield (json.dumps({"error": "Streaming interrupted", "done": True}) + "\n").encode("utf-8")
         return
 
     full_response = "".join(buffer_parts).strip()
+    if not (success and full_response):
+        return
 
-    if success and full_response:
+    # Bypassed (creative) prompts are not misses, so only cached paths feed the miss latency.
+    if not use_cache or embedding is None:
+        return
 
-        elapsed = time.perf_counter() - start
+    record_miss_latency(request.model, time.perf_counter() - start)
 
-        LATENCY_MISS_SECONDS.labels(
-            model=request.model
-        ).observe(elapsed)
+    # Store only a complete stream, and only for prompts whose TTL tier allows caching.
+    ttl_tier, ttl_seconds = classify_ttl(prompt_text)
+    if ttl_tier == "none":
+        return
 
-        gauge = AVG_MISS_LATENCY_SECONDS.labels(
-            model=request.model
+    try:
+        await similarity_engine.store(
+            embedding=embedding,
+            namespace=namespace,
+            prompt_text=prompt_text,
+            response_text=full_response,
+            model=request.model,
+            ttl_tier=ttl_tier,
+            ttl_seconds=ttl_seconds,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            finish_reason=finish_reason,
         )
-
-        previous = gauge._value.get() or elapsed
-        gauge.set(previous * 0.9 + elapsed * 0.1)
-
-        # Store only a complete stream, only when the cache is in use, and only
-        # for prompts whose TTL tier allows caching. (Before, this block sat
-        # outside both checks and raised NameError on bypassed or failed streams.)
-        if use_cache and embedding is not None:
-
-            ttl_tier, ttl_seconds = classify_ttl(prompt_text)
-
-            if ttl_tier != "none":
-
-                await similarity_engine.store(
-                    embedding=embedding,
-                    namespace=namespace,
-                    prompt_text=prompt_text,
-                    response_text=full_response,
-                    model=request.model,
-                    ttl_tier=ttl_tier,
-                    ttl_seconds=ttl_seconds,
-                    prompt_tokens=prompt_tokens,
-                    completion_tokens=completion_tokens,
-                    finish_reason=finish_reason,
-                )
+        STREAM_CACHE_STORES_TOTAL.inc()
+    except Exception:
+        # The client already has the full answer; a failed store must not break the stream.
+        logger.exception("Could not cache streamed response")

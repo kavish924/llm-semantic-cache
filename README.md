@@ -312,46 +312,30 @@ llm-semantic-cache/
 
 ## Environment Variables
 
-Create a `.env` file in the project root:
+Copy the example file and set your Gemini key:
 
-```env
-# ===========================
-# Gemini
-# ===========================
-GEMINI_API_KEY=your_gemini_api_key
-GEMINI_MODEL=your_gemini_model
+```bash
+cp .env.example .env
+```
 
-# ===========================
-# Embeddings
-# ===========================
-EMBEDDING_MODEL=gemini-embedding-001
-EMBEDDING_DIM=3072
+Only `GEMINI_API_KEY` is required. [.env.example](.env.example) lists every other
+setting with its default, commented out. The ones you are most likely to change:
 
-# ===========================
-# Redis
-# ===========================
-REDIS_URL=redis://redis:6379
-REDIS_INDEX_NAME=llm_cache_idx
+| Variable | Default | Meaning |
+|---|---|---|
+| `GEMINI_MODEL` | `gemini-3.6-flash` | Generation model |
+| `EMBEDDING_MODEL` | `gemini-embedding-001` | Embedding model (its dimension must match `redis/redisvl_schema.yaml`) |
+| `REDIS_URL` | `redis://redis:6379` | Set to `redis://localhost:6379` when running the proxy outside Docker |
+| `SIMILARITY_THRESHOLD` | `0.85` | Default threshold; see [docs/threshold_tradeoff.md](docs/threshold_tradeoff.md) |
+| `ADMIN_API_KEY` | unset | When set, cache-delete endpoints require `X-Admin-Key` |
+| `CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | Browser origins allowed to call the proxy |
+| `GRAFANA_ADMIN_PASSWORD` | `admin` | Grafana admin password (Docker Compose) |
+| `LOG_LEVEL` | `INFO` | `DEBUG` logs each lookup |
 
-# ===========================
-# Cache Policy
-# ===========================
-SIMILARITY_THRESHOLD=0.80
-DEFAULT_TTL_SECONDS=86400
-SHORT_TTL_SECONDS=3600
-NEAR_MISS_MARGIN=0.05
+Check that your key and models work:
 
-# ===========================
-# Proxy
-# ===========================
-APP_HOST=0.0.0.0
-APP_PORT=8001
-
-# ===========================
-# Monitoring
-# ===========================
-PROMETHEUS_PORT=9090
-GRAFANA_PORT=3000
+```bash
+python scripts/check_models.py
 ```
 
 Never commit the real `.env` file or API keys to GitHub. Add it to `.gitignore`:
@@ -434,7 +418,22 @@ pip install -r requirements.txt
 
 ### 4. Configure Environment Variables
 
-Create a `.env` file and add the required Gemini, Redis, cache, and application configuration.
+Copy `.env.example` to `.env` and set `GEMINI_API_KEY` (see [Environment Variables](#environment-variables)).
+
+### 5. Run the Tests
+
+```bash
+pip install pytest
+pytest
+```
+
+The Redis integration tests are skipped unless `TEST_REDIS_URL` is set. They clear that
+Redis, so give them a throwaway instance:
+
+```bash
+docker run -d --name semcache-test-redis -p 6380:6379 redis/redis-stack-server:latest
+TEST_REDIS_URL=redis://localhost:6380 pytest
+```
 
 ---
 
@@ -454,11 +453,13 @@ docker compose build proxy
 docker compose up -d redis proxy
 ```
 
-**Or start the complete stack:**
+**Or start the complete stack** (Redis, proxy, frontend, Prometheus, Grafana):
 
 ```bash
 docker compose up -d
 ```
+
+All ports are bound to `127.0.0.1`, so the stack is reachable only from this machine.
 
 **Check running containers:**
 
@@ -506,6 +507,15 @@ npm run dev
 ```
 
 Open: http://localhost:5173
+
+The UI talks to `http://localhost:8001`. To use another proxy address, set
+`VITE_API_URL` before `npm run dev`, and add the UI's origin to the proxy's `CORS_ORIGINS`.
+`docker compose up -d` also starts the frontend, so this step is only needed without Docker.
+
+The page shows whether the proxy is reachable, the cache status of the last answer
+(similarity, latency, namespace), and live hit/miss counts from `/api/cache/stats`.
+An optional system prompt changes the cache namespace, so answers given under one
+system prompt are never served under another.
 
 ---
 
@@ -656,6 +666,13 @@ Prometheus is available at http://localhost:9090
 
 The FastAPI backend exposes metrics through http://localhost:8001/metrics
 
+Running the proxy on the host instead of in Docker? Start just Prometheus and Grafana
+(with the same dashboard) with:
+
+```bash
+docker compose -f monitoring/docker-compose.yml up -d
+```
+
 ### Grafana
 
 Grafana is available at http://localhost:3000
@@ -689,6 +706,7 @@ python load_test/run_load_test.py --requests 100 --concurrency 2 --rpm 30
 | `--rpm` | 30 | Max requests started per minute (0 = no limit); keeps a free-tier key under its quota |
 | `--seed` | 42 | Makes the query mix reproducible |
 | `--keep-cache` | off | Skip clearing the cache before the run |
+| `--admin-key` | `$ADMIN_API_KEY` | Sent as `X-Admin-Key` when clearing the cache |
 
 It writes `load_test/results/load_test_raw.csv` (one row per request, with its kind and
 topic) and `load_test/results/load_test_summary.json`:
@@ -854,6 +872,16 @@ Do not commit secrets. Never commit:
 - Tokens
 
 Use environment variables or a secret-management system in deployed environments. If an API key is accidentally committed to Git, revoke/rotate the key rather than merely deleting it from the latest commit.
+
+Before making the proxy reachable from other machines:
+
+- Set `ADMIN_API_KEY`. Without it, anyone who can reach the proxy can call
+  `DELETE /api/cache/...` and wipe the cache; the proxy logs a warning at startup.
+  With it, those calls need the header `X-Admin-Key: <value>`.
+- Set `GRAFANA_ADMIN_PASSWORD` (the default is `admin`).
+- Keep Redis private, or give it a password: it stores every cached prompt and answer.
+
+`docker-compose.yml` binds every port to `127.0.0.1` for this reason.
 
 ---
 

@@ -1,6 +1,7 @@
 
 
 import asyncio
+import logging
 
 import numpy as np
 from app.config import settings
@@ -13,6 +14,7 @@ except ImportError:  # pragma: no cover
     genai = None
     ClientError = Exception
 
+logger = logging.getLogger(__name__)
 
 class EmbeddingClient:
     def __init__(self):
@@ -28,10 +30,7 @@ class EmbeddingClient:
 
         self.model = settings.embedding_model
 
-        print("=" * 60)
-        print("Gemini Embedding Client Initialized")
-        print(f"Embedding Model : {self.model}")
-        print("=" * 60)
+        logger.info("Gemini embedding client ready (model=%s)", self.model)
 
     async def embed(self, text: str) -> np.ndarray:
 
@@ -51,13 +50,7 @@ class EmbeddingClient:
 
         vector = response.embeddings[0].values
 
-        print(
-            {
-                "provider": "Gemini",
-                "model": self.model,
-                "dimension": len(vector),
-            }
-        )
+        logger.debug("Embedded with %s (dimension=%d)", self.model, len(vector))
 
         return np.asarray(vector, dtype=np.float32)
 

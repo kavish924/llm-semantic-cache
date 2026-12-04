@@ -1,17 +1,25 @@
-
+import logging
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
-from app.api import cache_admin
-from app.api import cache_stats
-from app.api import chat
-from app.api import threshold_tuner
 from app.config import settings
-from app.metrics.prometheus_metrics import UPSTREAM_ERRORS_TOTAL
-from app.proxy.upstream import UpstreamError
+
+# Configure logging before the modules below create their clients and log.
+# Set LOG_LEVEL=DEBUG to see per-request lookup details.
+logging.basicConfig(
+    level=settings.log_level.upper(),
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+)
+
+from app.api import cache_admin  # noqa: E402
+from app.api import cache_stats  # noqa: E402
+from app.api import chat  # noqa: E402
+from app.api import threshold_tuner  # noqa: E402
+from app.metrics.prometheus_metrics import UPSTREAM_ERRORS_TOTAL  # noqa: E402
+from app.proxy.upstream import UpstreamError  # noqa: E402
 
 app = FastAPI(
     title="LLM Semantic Cache Proxy",
@@ -25,13 +33,17 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",
-    ],
+    allow_origins=settings.cors_origin_list,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+if not settings.admin_api_key:
+    logging.getLogger(__name__).warning(
+        "ADMIN_API_KEY is not set: anyone who can reach this proxy can delete the cache. "
+        "Set it before exposing the proxy beyond this machine."
+    )
 
 @app.exception_handler(UpstreamError)
 async def upstream_error_handler(request: Request, exc: UpstreamError):
@@ -72,7 +84,7 @@ async def health():
         "provider": "Google Gemini",
         "generation_model": settings.gemini_model,
         "embedding_model": settings.embedding_model,
-        "redis_url": settings.redis_url,
+        # redis_url is no longer returned: it can contain a password.
         "similarity_threshold": settings.similarity_threshold,
     }
 

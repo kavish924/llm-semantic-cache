@@ -1,96 +1,88 @@
+# Full stack: Redis Stack, the proxy, Prometheus, Grafana and the frontend.
+# Copy .env.example to .env and set GEMINI_API_KEY first.
+#
+# Every port is bound to 127.0.0.1, so nothing (including Redis, which has no
+# password) is reachable from other machines. Change a binding only together with
+# ADMIN_API_KEY and a real GRAFANA_ADMIN_PASSWORD.
 
 services:
   redis:
     image: redis/redis-stack:latest
     container_name: llm-cache-redis
-
     ports:
-      - "6379:6379"
-
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis_data:/data
-
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 3s
       retries: 10
-
     restart: unless-stopped
 
   proxy:
     build:
       context: .
       dockerfile: Dockerfile
-
     container_name: llm-cache-proxy
-
+    # All settings come from .env. Only REDIS_URL is fixed here, because inside the
+    # stack Redis is reached by its service name. (Listing other variables here as
+    # ${VAR} turned unset ones into empty strings that broke startup.)
     env_file:
       - .env
-
     environment:
-      # Gemini API
-      GEMINI_API_KEY: ${GEMINI_API_KEY}
-
-      # Generation Model
-      GEMINI_MODEL: ${GEMINI_MODEL}
-
-      # Embedding Model
-      EMBEDDING_MODEL: ${EMBEDDING_MODEL}
-
-      # Redis
       REDIS_URL: redis://redis:6379
-
-      # Cache
-      SIMILARITY_THRESHOLD: ${SIMILARITY_THRESHOLD}
-
     ports:
-      - "8001:8001"
-
+      - "127.0.0.1:8001:8001"
     depends_on:
       redis:
         condition: service_healthy
+    restart: unless-stopped
 
+  frontend:
+    build:
+      context: ./front_end/frontend
+      dockerfile: dockerfile
+    container_name: llm-cache-frontend
+    environment:
+      # Called from the browser, so this is the proxy's address as seen from the host.
+      VITE_API_URL: http://localhost:8001
+    ports:
+      - "127.0.0.1:5173:5173"
+    depends_on:
+      proxy:
+        condition: service_started
     restart: unless-stopped
 
   prometheus:
     image: prom/prometheus:latest
     container_name: llm-cache-prometheus
-
     volumes:
-      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus_data:/prometheus
-
     ports:
-      - "9090:9090"
-
+      - "127.0.0.1:9090:9090"
     depends_on:
       proxy:
         condition: service_started
-
     restart: unless-stopped
 
   grafana:
     image: grafana/grafana:latest
     container_name: llm-cache-grafana
-
     volumes:
       - ./monitoring/grafana/provisioning:/etc/grafana/provisioning
       - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards
       - grafana_data:/var/lib/grafana
-
     environment:
-      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
       GF_AUTH_ANONYMOUS_ENABLED: "true"
       GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
-
     ports:
-      - "3000:3000"
-
+      - "127.0.0.1:3000:3000"
     depends_on:
       prometheus:
         condition: service_started
-
     restart: unless-stopped
 
 volumes:

@@ -1,12 +1,17 @@
+import asyncio
 
-
-from fastapi import APIRouter
 import redis
+from fastapi import APIRouter
 
 from app.config import settings
+from app.core.similarity import similarity_engine
 from app.metrics.prometheus_metrics import (
-    CACHE_SIZE,
+    CACHE_BYPASS_TOTAL,
+    CACHE_HITS_TOTAL,
     CACHE_MEMORY_BYTES,
+    CACHE_MISSES_TOTAL,
+    CACHE_REQUESTS_TOTAL,
+    counter_total,
 )
 
 router = APIRouter(
@@ -22,49 +27,36 @@ client = redis.Redis.from_url(
 
 @router.get("/stats")
 async def cache_stats():
-    cache_keys = list(
-        client.scan_iter(match="cache:*")
+    # Indexed documents only: the query log and near-miss lists are not cache entries.
+    cache_entries = await similarity_engine.refresh_size()
+
+    memory, server, clients, keyspace = await asyncio.gather(
+        asyncio.to_thread(client.info, "memory"),
+        asyncio.to_thread(client.info, "server"),
+        asyncio.to_thread(client.info, "clients"),
+        asyncio.to_thread(client.info, "keyspace"),
     )
 
-    cache_entries = len(cache_keys)
-
-    CACHE_SIZE.set(cache_entries)
-
-
-
-    info = client.info("memory")
-
-    memory_used = info.get(
-        "used_memory",
-        0,
-    )
-
+    memory_used = memory.get("used_memory", 0)
     CACHE_MEMORY_BYTES.set(memory_used)
 
-
-
-    server = client.info("server")
-
-
-    keyspace = client.info("keyspace")
+    hits = int(counter_total(CACHE_HITS_TOTAL))
+    misses = int(counter_total(CACHE_MISSES_TOTAL))
 
     return {
+        # Request counts since the proxy process started.
+        "requests": int(counter_total(CACHE_REQUESTS_TOTAL)),
+        "hits": hits,
+        "misses": misses,
+        "bypasses": int(counter_total(CACHE_BYPASS_TOTAL)),
+        # Over requests that went through the cache (bypasses excluded).
+        "hit_rate_pct": round(hits * 100 / (hits + misses), 1) if hits + misses else None,
         "cache_entries": cache_entries,
         "redis_memory_bytes": memory_used,
-        "redis_memory_mb": round(
-            memory_used / (1024 * 1024),
-            2,
-        ),
-        "redis_version": server.get(
-            "redis_version"
-        ),
-        "uptime_seconds": server.get(
-            "uptime_in_seconds"
-        ),
-        "connected_clients": client.info().get(
-            "connected_clients",
-            0,
-        ),
+        "redis_memory_mb": round(memory_used / (1024 * 1024), 2),
+        "redis_version": server.get("redis_version"),
+        "uptime_seconds": server.get("uptime_in_seconds"),
+        "connected_clients": clients.get("connected_clients", 0),
         "total_keys": sum(
             db.get("keys", 0)
             for db in keyspace.values()
