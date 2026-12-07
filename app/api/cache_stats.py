@@ -4,6 +4,7 @@ import redis
 from fastapi import APIRouter
 
 from app.config import settings
+from app.core.redis_executor import run_redis
 from app.core.similarity import similarity_engine
 from app.metrics.prometheus_metrics import (
     CACHE_BYPASS_TOTAL,
@@ -31,10 +32,10 @@ async def cache_stats():
     cache_entries = await similarity_engine.refresh_size()
 
     memory, server, clients, keyspace = await asyncio.gather(
-        asyncio.to_thread(client.info, "memory"),
-        asyncio.to_thread(client.info, "server"),
-        asyncio.to_thread(client.info, "clients"),
-        asyncio.to_thread(client.info, "keyspace"),
+        run_redis(client.info, "memory"),
+        run_redis(client.info, "server"),
+        run_redis(client.info, "clients"),
+        run_redis(client.info, "keyspace"),
     )
 
     memory_used = memory.get("used_memory", 0)

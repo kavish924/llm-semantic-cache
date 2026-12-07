@@ -25,6 +25,7 @@ function Home() {
       setHealth(await getHealth());
     } catch {
       setHealth(false);
+      setStats(null); // don't keep showing old numbers as if they were live
       return;
     }
     try {
@@ -71,7 +72,7 @@ function Home() {
           loading={loading}
         />
 
-        <CacheBadge result={result} model={health?.generation_model} />
+        <CacheBadge result={result} failed={Boolean(error)} model={health?.generation_model} />
 
         <ResponseCard response={result?.message?.content} error={error} loading={loading} />
 

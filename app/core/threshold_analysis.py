@@ -16,6 +16,11 @@ def analyze_thresholds(entries: list[dict], thresholds: list[float], min_hit_ret
     if not thresholds:
         return {"message": "Thresholds must be between 0.0 and 1.0", "results": []}
 
+    # Exact-prompt hits never went through the vector search, so they would count as
+    # hits at every threshold and pull the recommendation towards the strictest one.
+    exact_hits = sum(1 for e in entries if e.get("match") == "exact")
+    entries = [e for e in entries if e.get("match") != "exact"]
+
     if not entries:
         return {"message": "No logged queries yet. Generate some traffic first.", "results": []}
 
@@ -52,6 +57,7 @@ def analyze_thresholds(entries: list[dict], thresholds: list[float], min_hit_ret
     return {
         "summary": {
             "total_queries_analyzed": total_queries,
+            "exact_hits_excluded": exact_hits,
             "logged_similarity_scores": len(similarities),
             "average_similarity": round(sum(similarities) / len(similarities), 4),
             "minimum_similarity": round(min(similarities), 4),

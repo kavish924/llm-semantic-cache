@@ -131,6 +131,12 @@ Build Namespace
 Select Adaptive Similarity Threshold
     │
     ▼
+Exact Match Lookup ── same prompt cached? ──► CACHE HIT (no embedding call)
+    │
+    ▼
+Join Identical Request In Flight? ── yes ──► wait, share its answer
+    │
+    ▼
 Generate Query Embedding
     │
     ▼
@@ -168,6 +174,38 @@ Redis HNSW Vector Search
 
 ### Semantic Cache
 Instead of requiring identical prompts, the cache searches for semantically similar prompts using embeddings and cosine similarity.
+
+### Exact-Match Fast Path
+Each stored entry also gets a pointer keyed by its exact prompt (only runs of
+whitespace are collapsed; case and punctuation are kept, since `ls -l` and `ls -L`
+are different questions). A repeated question is answered from that pointer
+without calling Gemini for an embedding, so it takes one Redis round trip and does
+not count against the Gemini rate limit. Anything else, including a change of
+case, goes through the embedding and vector search. Exact hits are logged but left
+out of the threshold replay, since they never involved a similarity score.
+
+### Multi-turn Conversations
+For requests with earlier turns, the namespace also includes those turns, so
+"What is its population?" after "Tell me about Paris" never gets the answer given
+after "Tell me about Tokyo". Single-turn requests are cached as before.
+
+### Streaming
+With `"stream": true`, misses stream from Gemini and cache hits are sent as a short
+NDJSON stream (one message line, then a `done` line carrying `cache_status`). A
+stream that sends nothing for `REQUEST_TIMEOUT_SECONDS` ends with an error line
+instead of hanging.
+
+### Request Coalescing
+When identical prompts (same namespace, whitespace aside) arrive while the first
+is still being answered, only the first runs the lookup and the Gemini call; the
+others wait and return the same answer, as hits when it was cached and as misses
+when it wasn't (for example an empty, blocked reply). 20 users asking the same new question at once cost
+one Gemini call, not 20. This works per proxy process and does not apply to
+streaming requests.
+
+### Non-blocking Gemini Calls
+Embedding, generation and streaming use the Gemini SDK's async client, so slow
+calls hold no threads and concurrency is not capped by a thread pool.
 
 ### Redis HNSW Vector Search
 Redis Stack and RedisVL are used to maintain an HNSW vector index for low-latency nearest-neighbor search.
@@ -217,6 +255,7 @@ The backend exports metrics through `/metrics`. Metrics include:
 - Cache stores
 - Cache lookups
 - Estimated time saved
+- Exact-match hits (`cache_exact_hits_total`) and coalesced requests (`cache_coalesced_requests_total`)
 
 ### Grafana Dashboards
 Prometheus metrics can be visualized through Grafana for monitoring cache effectiveness and latency.
@@ -670,8 +709,13 @@ Running the proxy on the host instead of in Docker? Start just Prometheus and Gr
 (with the same dashboard) with:
 
 ```bash
+uvicorn app.main:app --host 0.0.0.0 --port 8001
 docker compose -f monitoring/docker-compose.yml up -d
 ```
+
+On Linux the proxy must listen on `0.0.0.0` (not the default `127.0.0.1`) for
+Prometheus in Docker to reach it. That also exposes it to your network, so set
+`ADMIN_API_KEY` or firewall port 8001.
 
 ### Grafana
 
@@ -878,7 +922,10 @@ Before making the proxy reachable from other machines:
 - Set `ADMIN_API_KEY`. Without it, anyone who can reach the proxy can call
   `DELETE /api/cache/...` and wipe the cache; the proxy logs a warning at startup.
   With it, those calls need the header `X-Admin-Key: <value>`.
-- Set `GRAFANA_ADMIN_PASSWORD` (the default is `admin`).
+- Set `GRAFANA_ADMIN_PASSWORD` (the default is `admin`). Grafana only reads it when it
+  first creates its data volume; if the stack has run before, change the password in
+  Grafana's UI or with
+  `docker exec llm-cache-grafana grafana cli admin reset-admin-password <new password>`.
 - Keep Redis private, or give it a password: it stores every cached prompt and answer.
 
 `docker-compose.yml` binds every port to `127.0.0.1` for this reason.

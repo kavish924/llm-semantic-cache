@@ -1,7 +1,12 @@
 # Monitoring only, for when the proxy runs on the host rather than in Docker:
 #
-#   uvicorn app.main:app --port 8001          (from the project root)
+#   uvicorn app.main:app --host 0.0.0.0 --port 8001     (from the project root)
 #   docker compose -f monitoring/docker-compose.yml up -d
+#
+# --host 0.0.0.0 is needed on Linux, where Prometheus reaches the host through the
+# Docker bridge rather than loopback. It also makes the proxy reachable from your
+# network, so set ADMIN_API_KEY or firewall port 8001. (Docker Desktop on Windows
+# and macOS can reach a proxy bound to 127.0.0.1 as well.)
 #
 # To run everything in Docker, use the main docker-compose.yml instead; don't run both.
 
@@ -16,7 +21,8 @@ services:
     command:
       - "--config.file=/etc/prometheus/prometheus.yml"
     extra_hosts:
-      # Makes host.docker.internal work on Linux too (Docker Desktop provides it already).
+      # Defines host.docker.internal on Linux (Docker Desktop provides it already).
+      # On Linux it is the bridge address, so the proxy must listen on 0.0.0.0.
       - "host.docker.internal:host-gateway"
     networks:
       - monitoring
