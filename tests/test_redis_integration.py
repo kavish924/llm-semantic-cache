@@ -7,6 +7,7 @@ Skipped unless TEST_REDIS_URL is set (see conftest.py). It clears that Redis.
 """
 
 import asyncio
+import json
 import os
 import time
 
@@ -181,7 +182,7 @@ def test_exact_repeat_skips_the_embedding_call(monkeypatch):
     client = TestClient(app)
 
     first = client.post("/api/chat", json=_body("What is the capital of France?")).json()
-    second = client.post("/api/chat", json=_body("  what is the capital of FRANCE ")).json()
+    second = client.post("/api/chat", json=_body("  What is the  capital of France? ")).json()
 
     assert first["cache_status"] == "miss"
     assert second["cache_status"] == "hit" and second["similarity_score"] == 1.0
@@ -189,6 +190,103 @@ def test_exact_repeat_skips_the_embedding_call(monkeypatch):
     assert calls == {"embed": 1, "llm": 1}
     key = next(iter(engine._entry_keys()))
     assert int(engine.client.hget(key, "hit_count")) == 1
+
+    # A different case is not an exact match; it goes through the embedding instead.
+    client.post("/api/chat", json=_body("what is the capital of FRANCE?"))
+    assert calls["embed"] == 2
+
+    logged = [json.loads(e) for e in engine.client.lrange(QUERY_LOG_KEY, 0, -1)]
+    assert sorted(e["match"] for e in logged) == ["exact", "semantic", "semantic"]
+
+
+def test_streaming_hits_are_sent_as_ndjson(monkeypatch):
+    from app.main import app
+
+    _fake_gemini(monkeypatch, unit(45))
+    client = TestClient(app)
+    client.post("/api/chat", json=_body("What is the capital of France?"))  # cache it
+
+    with client.stream("POST", "/api/chat", json=_body("What is the capital of France?", stream=True)) as r:
+        assert r.headers["content-type"].startswith("application/x-ndjson")
+        lines = [json.loads(line) for line in r.iter_lines() if line]
+    assert lines[0]["message"]["content"] == "Paris" and lines[0]["done"] is False
+    assert lines[-1]["done"] is True and lines[-1]["cache_status"] == "hit"
+
+
+def test_stalled_stream_ends_with_an_error(monkeypatch):
+    from app.api import chat as chat_module
+    from app.main import app
+
+    async def fake_embed(text):
+        return unit(46)
+
+    class Chunk:
+        text = "partial"
+
+    async def stalls():
+        yield Chunk()
+        await asyncio.sleep(10)  # never sends the rest
+        yield Chunk()
+
+    class FakeAioModels:
+        async def generate_content_stream(self, model, contents):
+            return stalls()
+
+    class FakeClient:
+        class aio:
+            models = FakeAioModels()
+
+    monkeypatch.setattr(settings, "request_timeout_seconds", 0.2)
+    monkeypatch.setattr(chat_module.embedding_client, "embed", fake_embed)
+    monkeypatch.setattr(chat_module.ollama_client, "client", FakeClient())
+
+    start = time.time()
+    with TestClient(app).stream("POST", "/api/chat", json=_body("Say hello", stream=True)) as r:
+        lines = [json.loads(line) for line in r.iter_lines() if line]
+    assert time.time() - start < 5
+    assert lines[0]["message"]["content"] == "partial"
+    assert lines[-1] == {"error": "Streaming interrupted", "done": True}
+    assert run(engine.count_entries()) == 0  # an incomplete answer is not cached
+
+
+def test_followers_of_an_uncached_answer_are_misses(monkeypatch):
+    import httpx
+
+    from app.main import app
+
+    calls = _fake_gemini(monkeypatch, unit(47), answer="", delay=0.3)  # e.g. a blocked reply
+
+    async def scenario():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            responses = await asyncio.gather(*(
+                client.post("/api/chat", json=_body("What is the capital of France?")) for _ in range(3)
+            ))
+        return [r.json() for r in responses]
+
+    results = run(scenario())
+    assert [r["cache_status"] for r in results] == ["miss"] * 3
+    assert all(r["similarity_score"] is None for r in results)
+    assert calls["llm"] == 1
+
+
+def test_multi_turn_requests_do_not_share_answers(monkeypatch):
+    from app.main import app
+
+    calls = _fake_gemini(monkeypatch, unit(48))
+    client = TestClient(app)
+
+    def ask(city):
+        return client.post("/api/chat", json={"model": "gemini", "messages": [
+            {"role": "user", "content": f"Tell me about {city}"},
+            {"role": "assistant", "content": f"{city} is a city."},
+            {"role": "user", "content": "What is its population?"},
+        ]}).json()
+
+    assert ask("Paris")["cache_status"] == "miss"
+    assert ask("Tokyo")["cache_status"] == "miss"
+    assert ask("Paris")["cache_status"] == "hit"
+    assert calls["llm"] == 2
 
 
 def test_exact_pointer_to_an_invalidated_entry_is_ignored(monkeypatch):

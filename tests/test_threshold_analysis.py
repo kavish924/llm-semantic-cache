@@ -35,3 +35,13 @@ def test_invalid_input_messages():
     assert analyze_thresholds([], [0.9])["results"] == []
     assert "between" in analyze_thresholds(entries(0.9), [1.5])["message"]
     assert analyze_thresholds(entries(None), [0.9])["results"] == []
+
+
+def test_exact_hits_are_left_out_of_the_replay():
+    # Semantic: 10 hits at 0.90, 5 at 0.98 (50% retention), so 0.98 is not recommended.
+    semantic = entries(*([0.99] * 5 + [0.92] * 5 + [0.5] * 90))
+    exact = [{"best_similarity": 1.0, "match": "exact", "timestamp": 0}] * 90
+    out = analyze_thresholds(semantic + exact, [0.90, 0.98])
+    assert out["summary"]["recommended_threshold"] == 0.90
+    assert out["summary"]["exact_hits_excluded"] == 90
+    assert out["summary"]["total_queries_analyzed"] == 100

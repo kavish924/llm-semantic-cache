@@ -176,16 +176,30 @@ Redis HNSW Vector Search
 Instead of requiring identical prompts, the cache searches for semantically similar prompts using embeddings and cosine similarity.
 
 ### Exact-Match Fast Path
-Each stored entry also gets a pointer keyed by its prompt with case, spacing and
-trailing `?.!` normalised away. A repeated question is answered from that pointer
+Each stored entry also gets a pointer keyed by its exact prompt (only runs of
+whitespace are collapsed; case and punctuation are kept, since `ls -l` and `ls -L`
+are different questions). A repeated question is answered from that pointer
 without calling Gemini for an embedding, so it takes one Redis round trip and does
-not count against the Gemini rate limit. Paraphrases still go through the
-embedding and vector search.
+not count against the Gemini rate limit. Anything else, including a change of
+case, goes through the embedding and vector search. Exact hits are logged but left
+out of the threshold replay, since they never involved a similarity score.
+
+### Multi-turn Conversations
+For requests with earlier turns, the namespace also includes those turns, so
+"What is its population?" after "Tell me about Paris" never gets the answer given
+after "Tell me about Tokyo". Single-turn requests are cached as before.
+
+### Streaming
+With `"stream": true`, misses stream from Gemini and cache hits are sent as a short
+NDJSON stream (one message line, then a `done` line carrying `cache_status`). A
+stream that sends nothing for `REQUEST_TIMEOUT_SECONDS` ends with an error line
+instead of hanging.
 
 ### Request Coalescing
-When identical (normalised) prompts arrive while the first is still being
-answered, only the first runs the lookup and the Gemini call; the others wait and
-return the same answer as hits. 20 users asking the same new question at once cost
+When identical prompts (same namespace, whitespace aside) arrive while the first
+is still being answered, only the first runs the lookup and the Gemini call; the
+others wait and return the same answer, as hits when it was cached and as misses
+when it wasn't (for example an empty, blocked reply). 20 users asking the same new question at once cost
 one Gemini call, not 20. This works per proxy process and does not apply to
 streaming requests.
 

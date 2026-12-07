@@ -76,3 +76,28 @@ def test_one_waiter_cancelling_does_not_cancel_the_others():
         return await second
 
     assert asyncio.run(scenario()) == ("answer", False)
+
+
+def test_failure_with_no_waiters_left_is_not_reported_as_unretrieved():
+    import gc
+
+    reported = []
+
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        loop.set_exception_handler(lambda _loop, context: reported.append(context))
+        flight = InFlight()
+
+        async def failing():
+            await asyncio.sleep(0.02)
+            raise RuntimeError("provider down")
+
+        waiter = asyncio.ensure_future(flight.run("k", failing))
+        await asyncio.sleep(0.005)
+        waiter.cancel()  # the only client disconnects
+        await asyncio.sleep(0.05)  # the shared work fails afterwards
+        gc.collect()
+
+    asyncio.run(scenario())
+    gc.collect()
+    assert not [c for c in reported if "never retrieved" in c.get("message", "")]

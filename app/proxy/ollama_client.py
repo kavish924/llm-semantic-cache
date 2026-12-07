@@ -1,11 +1,12 @@
 
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator
 
 from app.config import settings
 from app.models.schemas import ChatRequest
-from app.proxy.upstream import call_with_retry
+from app.proxy.upstream import UpstreamError, call_with_retry
 
 try:
     from google import genai
@@ -94,7 +95,22 @@ class GeminiClient:
                 timeout_seconds=settings.request_timeout_seconds,
             )
 
-            async for chunk in stream:
+            iterator = stream.__aiter__()
+            while True:
+                # Idle timeout per chunk: a stream that stalls without closing would
+                # otherwise hold the request open forever.
+                try:
+                    chunk = await asyncio.wait_for(
+                        iterator.__anext__(), timeout=settings.request_timeout_seconds
+                    )
+                except StopAsyncIteration:
+                    break
+                except asyncio.TimeoutError:
+                    raise UpstreamError(
+                        504,
+                        f"Generation stream stalled for {settings.request_timeout_seconds}s",
+                        retryable=True,
+                    ) from None
                 if chunk.text:
                     yield {
                         "message": {

@@ -1,3 +1,4 @@
+import json
 import logging
 import time
 from datetime import datetime, timezone
@@ -55,6 +56,28 @@ def _response(request: ChatRequest, namespace: str, content: str, cache_status: 
         similarity_score=round(similarity, 4) if similarity is not None else None,
     )
     return JSONResponse(content=response.model_dump())
+
+
+def _hit_response(request: ChatRequest, namespace: str, content: str, similarity: float):
+    """A cached answer, in the format the client asked for.
+
+    Streaming clients read NDJSON line by line, so for stream=true the answer is sent
+    as a stream too: one message chunk, then a final done line, like a short miss.
+    """
+    if not request.stream:
+        return _response(request, namespace, content, "hit", similarity=similarity)
+
+    meta = {"model": request.model, "namespace": namespace, "cache_status": "hit",
+            "similarity_score": round(similarity, 4)}
+    created_at = datetime.now(timezone.utc).isoformat()
+
+    async def lines():
+        yield (json.dumps({**meta, "created_at": created_at,
+                           "message": {"role": "assistant", "content": content},
+                           "done": False}) + "\n").encode("utf-8")
+        yield (json.dumps({**meta, "created_at": created_at, "done": True}) + "\n").encode("utf-8")
+
+    return StreamingResponse(lines(), media_type="application/x-ndjson")
 
 
 def _stream(request: ChatRequest, namespace: str, prompt_text: str, embedding, use_cache: bool):
@@ -183,10 +206,10 @@ async def chat(request: ChatRequest):
         EXACT_HITS_TOTAL.inc()
         await run_redis(
             query_log.log, namespace=namespace, best_similarity=1.0, was_hit=True,
-            threshold=threshold, prompt=prompt_text,
+            threshold=threshold, prompt=prompt_text, match="exact",
         )
         await _record_hit(request, exact["id"], 1.0, start)
-        return _response(request, namespace, exact["response_text"], "hit", similarity=1.0)
+        return _hit_response(request, namespace, exact["response_text"], 1.0)
 
     # ---------- streaming: semantic lookup, then stream a miss ----------
     if request.stream:
@@ -194,7 +217,7 @@ async def chat(request: ChatRequest):
         if lookup["hit"]:
             hit = lookup["hit"]
             await _record_hit(request, hit.get("id"), hit["similarity"], start)
-            return _response(request, namespace, hit["response_text"], "hit", similarity=hit["similarity"])
+            return _hit_response(request, namespace, hit["response_text"], hit["similarity"])
         CACHE_MISSES_TOTAL.labels(model=request.model).inc()
         return _stream(request, namespace, prompt_text, embedding=embedding, use_cache=True)
 
@@ -209,8 +232,13 @@ async def chat(request: ChatRequest):
         return _response(request, namespace, outcome["content"], outcome["status"], outcome["raw"],
                          similarity=outcome["similarity"])
 
-    # Another request with the same prompt did the work; this one got its answer
-    # without a Gemini call, so it counts as a hit on that (identical) prompt.
+    # Another request with the same prompt did the work and this one shares its answer.
     COALESCED_REQUESTS_TOTAL.inc()
+    if outcome["entry_id"] is None:
+        # Nothing was cached (e.g. an empty or blocked answer), so this is not a cache
+        # hit: report it as the miss it shared, without hit metrics.
+        CACHE_MISSES_TOTAL.labels(model=request.model).inc()
+        return _response(request, namespace, outcome["content"], "miss", outcome["raw"])
+    # The answer is in the cache for this exact prompt, so it counts as a hit.
     await _record_hit(request, outcome["entry_id"], 1.0, start)
     return _response(request, namespace, outcome["content"], "hit", similarity=1.0)

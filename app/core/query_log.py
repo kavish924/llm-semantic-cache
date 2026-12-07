@@ -26,6 +26,7 @@ class QueryLog:
         was_hit: bool,
         threshold: float | None = None,
         prompt: str | None = None,
+        match: str = "semantic",
     ):
         """
         Record one semantic lookup.
@@ -45,6 +46,11 @@ class QueryLog:
 
             prompt:
                 Optional prompt text (useful for analytics).
+
+            match:
+                "semantic" for a vector search, "exact" for an exact-prompt hit.
+                Exact hits involve no similarity score, so threshold replay
+                leaves them out.
         """
 
         entry = {
@@ -53,6 +59,7 @@ class QueryLog:
             "was_hit": was_hit,
             "threshold": threshold,
             "prompt": prompt,
+            "match": match,
             "timestamp": time.time(),
         }
 
