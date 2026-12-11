@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { errorMessage, getHealth, getStats, sendPrompt } from "../api/chat";
 
 import Navbar from "../components/Navbar";
@@ -6,8 +6,10 @@ import PromptBox from "../components/PromptBox";
 import CacheBadge from "../components/CacheBadge";
 import ResponseCard from "../components/ResponseCard";
 import StatsCard from "../components/StatsCard";
+import HistoryCard from "../components/HistoryCard";
 
 const HEALTH_POLL_MS = 15000;
+const HISTORY_LIMIT = 20;
 
 function Home() {
   const [prompt, setPrompt] = useState("");
@@ -15,6 +17,8 @@ function Home() {
   const [result, setResult] = useState(null); // last successful response
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [history, setHistory] = useState([]);
+  const nextId = useRef(0);
 
   // null while the first check runs, then the /health body or false if unreachable.
   const [health, setHealth] = useState(null);
@@ -42,42 +46,63 @@ function Home() {
     return () => clearInterval(id);
   }, [refresh]);
 
+  const addHistory = (entry) =>
+    setHistory((h) => [{ id: nextId.current++, ...entry }, ...h].slice(0, HISTORY_LIMIT));
+
   const handleSubmit = async () => {
     if (!prompt.trim() || loading) return;
 
+    const sent = { prompt: prompt.trim(), systemPrompt };
     setLoading(true);
     setError("");
     try {
-      setResult(await sendPrompt(prompt, systemPrompt));
+      const response = await sendPrompt(prompt, systemPrompt);
+      setResult(response);
+      addHistory({ ...sent, status: response.cache_status, latency: response.latency });
     } catch (err) {
       setResult(null);
       setError(errorMessage(err));
+      addHistory({ ...sent, status: "failed", latency: null });
     } finally {
       setLoading(false);
       refresh();
     }
   };
 
+  const reuse = (item) => {
+    setPrompt(item.prompt);
+    setSystemPrompt(item.systemPrompt);
+  };
+
   return (
-    <div className="min-h-screen bg-slate-900 text-white">
+    <div className="min-h-screen">
       <Navbar health={health} />
 
-      <div className="max-w-6xl mx-auto p-4 sm:p-6 space-y-6">
-        <PromptBox
-          prompt={prompt}
-          setPrompt={setPrompt}
-          systemPrompt={systemPrompt}
-          setSystemPrompt={setSystemPrompt}
-          onSubmit={handleSubmit}
-          loading={loading}
-        />
+      {health === false && (
+        <div className="border-b border-rose-400/20 bg-rose-400/[0.06] px-4 py-2 text-center text-sm text-rose-200">
+          Can't reach the proxy. Start it with <code className="font-mono text-rose-100">docker compose up -d</code>.
+        </div>
+      )}
 
-        <CacheBadge result={result} failed={Boolean(error)} model={health?.generation_model} />
+      <main className="mx-auto grid max-w-7xl gap-5 px-4 py-6 sm:px-6 lg:grid-cols-[minmax(0,1fr)_22rem] lg:py-8">
+        <div className="space-y-5">
+          <PromptBox
+            prompt={prompt}
+            setPrompt={setPrompt}
+            systemPrompt={systemPrompt}
+            setSystemPrompt={setSystemPrompt}
+            onSubmit={handleSubmit}
+            loading={loading}
+          />
+          <ResponseCard result={result} error={error} loading={loading} />
+        </div>
 
-        <ResponseCard response={result?.message?.content} error={error} loading={loading} />
-
-        <StatsCard stats={stats} />
-      </div>
+        <aside className="space-y-5">
+          <CacheBadge result={result} failed={Boolean(error)} loading={loading} health={health} />
+          <StatsCard stats={stats} />
+          <HistoryCard history={history} onSelect={reuse} />
+        </aside>
+      </main>
     </div>
   );
 }

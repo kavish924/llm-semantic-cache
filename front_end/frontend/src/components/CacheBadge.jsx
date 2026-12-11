@@ -1,44 +1,81 @@
-const BADGES = {
-  hit: { color: "bg-green-600", text: "CACHE HIT" },
-  miss: { color: "bg-red-600", text: "CACHE MISS" },
-  bypass: { color: "bg-yellow-600", text: "CACHE BYPASS" },
-  failed: { color: "bg-red-800", text: "REQUEST FAILED" },
-  none: { color: "bg-gray-600", text: "NO REQUEST YET" },
-};
+import { statusOf } from "./status";
 
-function Field({ label, children, className = "" }) {
+// Similarity bar with the hit threshold marked, so it's clear why a lookup hit or missed.
+function SimilarityMeter({ score, threshold }) {
+  const pct = score != null ? Math.max(0, Math.min(1, score)) * 100 : 0;
+  const passed = score != null && threshold != null && score >= threshold;
+
   return (
-    <div className="min-w-0">
-      <p className="text-gray-400 text-sm">{label}</p>
-      <p className={`font-medium truncate ${className}`}>{children}</p>
+    <div>
+      <div className="mb-2 flex items-baseline justify-between">
+        <span className="text-xs text-slate-400">Similarity</span>
+        <span className={`font-mono text-lg font-semibold ${score != null ? "text-white" : "text-slate-600"}`}>
+          {score != null ? score.toFixed(4) : "--"}
+        </span>
+      </div>
+      <div className="relative h-2 rounded-full bg-white/[0.06]">
+        <div
+          className={`h-full rounded-full transition-all duration-500 ${passed ? "bg-emerald-400" : "bg-sky-400"}`}
+          style={{ width: `${pct}%` }}
+        />
+        {threshold != null && (
+          <div
+            className="absolute -top-1 h-4 w-0.5 rounded bg-amber-300"
+            style={{ left: `${threshold * 100}%` }}
+            title={`Default hit threshold ${threshold}`}
+          />
+        )}
+      </div>
+      {threshold != null && (
+        <p className="mt-1.5 text-right text-[11px] text-slate-500">
+          default threshold <span className="font-mono text-amber-300/90">{threshold}</span>
+        </p>
+      )}
     </div>
   );
 }
 
-function CacheBadge({ result, failed, model }) {
-  const badge = failed ? BADGES.failed : BADGES[result?.cache_status] || BADGES.none;
-  const similarity = result?.similarity_score;
+function Row({ label, children, mono = false }) {
+  return (
+    <div className="flex items-center justify-between gap-4 py-2">
+      <dt className="shrink-0 text-xs text-slate-400">{label}</dt>
+      <dd className={`min-w-0 truncate text-right text-sm text-slate-200 ${mono ? "font-mono text-xs" : ""}`}>
+        {children}
+      </dd>
+    </div>
+  );
+}
+
+function CacheBadge({ result, failed, loading, health }) {
+  const key = loading ? "pending" : failed ? "failed" : result?.cache_status;
+  const s = statusOf(key);
 
   return (
-    <div className="bg-slate-800 rounded-xl shadow-lg p-6">
-      <div className="flex flex-wrap gap-3 justify-between items-center mb-6">
-        <h2 className="text-2xl font-bold">Cache Status</h2>
-        <div className={`${badge.color} text-white px-4 py-2 rounded-lg font-semibold`}>{badge.text}</div>
+    <section className="card p-5">
+      <h2 className="card-title mb-4">Last request</h2>
+
+      <div className="mb-5 flex items-start gap-3">
+        <span className={`mt-1.5 size-2.5 shrink-0 rounded-full ${s.dot}`} />
+        <div>
+          <p className={`text-lg font-semibold ${s.text}`}>{s.label}</p>
+          <p className="text-xs text-slate-400">{s.hint}</p>
+        </div>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-y-4 gap-x-10">
-        <Field label="Similarity score" className="text-xl text-cyan-400">
-          {similarity != null ? similarity.toFixed(4) : "--"}
-        </Field>
-        <Field label="Request latency" className="text-xl">
+      <SimilarityMeter score={result?.similarity_score} threshold={health?.similarity_threshold} />
+
+      <dl className="mt-4 divide-y divide-white/[0.06] border-t border-white/[0.06]">
+        <Row label="Latency" mono>
           {result ? `${result.latency} ms` : "--"}
-        </Field>
-        <Field label="Generation model">{model || "--"}</Field>
-        <Field label="Cache namespace" className="font-mono text-sm">
-          {result?.namespace || "--"}
-        </Field>
-      </div>
-    </div>
+        </Row>
+        <Row label="Model" mono>
+          {result?.model || health?.generation_model || "--"}
+        </Row>
+        <Row label="Namespace" mono>
+          <span title={result?.namespace}>{result?.namespace || "--"}</span>
+        </Row>
+      </dl>
+    </section>
   );
 }
 
